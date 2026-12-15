@@ -10,8 +10,8 @@ export default defineConfig({
   base,
   cleanUrls: true,
   lastUpdated: true,
-  // Project-internal planning documents stay in the repository and out of the published site.
-  srcExclude: ["AGENTS.md", "DECISIONS.md", "PLAN.md", "PRD.md", "node_modules/**", "tapes/**", "benchmarks/*.md"],
+  // Project-internal planning and audit documents stay in the repository and out of the published site.
+  srcExclude: ["AGENTS.md", "DECISIONS.md", "PLAN.md", "PRD.md", "audit-quint-bend.md", "node_modules/**", "tapes/**", "benchmarks/*.md"],
   themeConfig: {
     nav: [
       { text: "Get started", link: "/quickstart" },
