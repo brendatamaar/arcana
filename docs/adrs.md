@@ -13,6 +13,7 @@ evidence behind the choice.
 - [0008: dashboard write actions and CSRF protection](decisions/0008-dashboard-writes-and-csrf.md)
 - [0009: the containerd driver](decisions/0009-containerd-driver.md)
 - [0010: allowlist networking for the containerd driver](decisions/0010-containerd-allowlist-networking.md)
+- [0011: verification first, with a policy file and a standalone gate](decisions/0011-verification-first.md)
 
 The measurements behind the early decisions are in the spike reports:
 [runsc exec](spikes/001-runsc-exec.md), [process termination](spikes/002-process-termination.md),

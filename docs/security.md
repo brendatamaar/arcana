@@ -19,6 +19,15 @@ described in [escape v1](escape-v1.md) and runs on every commit with gVisor.
   rejects private and reserved addresses; see [networking](networking.md).
 - Metadata-only audit log; credentials and output are never recorded.
 
+## Direction: verified changes only
+
+The sandbox is the first of three layers. The PRD now adds a policy file and a verification gate, and states the
+rules they must keep as [invariants](PRD.md#19-invariants). These are requirements, not shipped features: the gate
+arrives in v0.5 and agent runs in v0.6, and some invariants about the existing sandbox are not met yet. The PRD marks
+which. Two limits already apply to the design. A credential placed inside an agent's sandbox can be stolen by a
+prompt-injected agent, and the gate cannot fully stop a deliberately malicious patch because patch code runs next to
+the tests. See [ADR 0011](decisions/0011-verification-first.md).
+
 ## Hardening the deployment
 
 - **Docker socket access is root-equivalent on the host.** Run Arcana on a
