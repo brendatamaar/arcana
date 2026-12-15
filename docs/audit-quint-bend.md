@@ -58,7 +58,7 @@ All five violations below are confirmed against the real Go code with determinis
   1. `Watch` calls `execActivity(ctx, admin, id, true)` -> reads `row.State == "running"` via `s.Get`.
   2. Concurrent `Destroy` commits `state = 'destroying'` in SQLite and enters `driver.Destroy`.
   3. `Watch` proceeds past `execActivity`, inserts an `execs` row via `CreateExec`, and invokes `driver.Exec` after destroy was committed.
-- **Failing Go test:** `TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy` in [audit_violations_test.go](file:///home/brendatama/arcana/internal/orchestrator/audit_violations_test.go)
+- **Failing Go test:** `TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
 - **Smallest design change:** Replace the non-atomic `s.Get` + `CreateExec` sequence with an atomic SQLite write (e.g., `INSERT INTO execs ... SELECT ... FROM sandboxes WHERE id = ? AND state = 'running' AND expires_at > ?`, returning `ErrNotRunning` if 0 rows inserted) so maintenance execs cannot be admitted once `state` leaves `'running'`.
 
 ### V2 — Sequential Reaper Starvation & Missing Health/Timeout Handling (INV-3)
@@ -68,7 +68,7 @@ All five violations below are confirmed against the real Go code with determinis
   1. Two sandboxes `s1` (hung `driver.Destroy`) and `s2` (healthy) expire at `t = 60s`.
   2. `Reap` iterates sequentially via `eachActive`, commits `s1` to `destroying`, and blocks indefinitely inside `s.Destroy(ctx, ..., s1.ID, "ttl")` using the server context with no per-call timeout.
   3. `s2` never even transitions to `destroying` (violates 5s record deadline) and its container stays alive past 60s (violates 60s runtime deadline). Server health never degrades.
-- **Failing Go test:** `TestAudit_V2_INV3_HungDestroyStarvesOtherExpiredSandboxes` in [audit_violations_test.go](file:///home/brendatama/arcana/internal/orchestrator/audit_violations_test.go)
+- **Failing Go test:** `TestAudit_V2_INV3_HungDestroyStarvesOtherExpiredSandboxes` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
 - **Smallest design change:**
   - Do **not** use a fixed worker pool with a shared FIFO queue (Quint `q3_runtime_deadline_small.qnt` proved that `4` hung + `1` responsive sandbox with `W=1, T=4` or `14` hung + `1` with `W=2, T=2` still violates the 60s runtime deadline!).
   - Instead, allow **at most one destroy in flight per sandbox**, with total concurrent destroys bounded naturally by `limits.max_sandboxes` and **no shared FIFO queue**.
@@ -81,7 +81,7 @@ All five violations below are confirmed against the real Go code with determinis
 - **Short trace:**
   - **V3a (activity race):** `Reap` reads `last_activity_at` from `ListActiveSandboxes` -> sees idle -> concurrent `Activity`/`Keepalive` updates `last_activity_at` -> `Reap` calls `Destroy(..., "idle")` which only checks `WHERE state = 'running'` and destroys the active sandbox.
   - **V3b (running user work):** A user command runs longer than `idle_timeout_seconds` (`30s`). `Reap` checks only `last_activity_at` (set at command start), ignores the unfinished user exec, and destroys the sandbox with `state="expired", end_reason="idle"` while the command is still running.
-- **Failing Go tests:** `TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity` and `TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec` in [audit_violations_test.go](file:///home/brendatama/arcana/internal/orchestrator/audit_violations_test.go)
+- **Failing Go tests:** `TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity` and `TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
 - **Smallest design change:** Make the idle-expiry state transition atomic in SQLite: only transition `running -> destroying` for reason `"idle"` when `last_activity_at + idle_timeout_seconds <= now` **AND** no unfinished user command or file transfer is active. **Important:** Do **not** filter by `execs.internal = 0` alone, because both file transfers (which count as user activity) and workspace watchdog scans (which must not) currently set `internal = 1`. Track user work vs. watchdog scans explicitly (e.g., an `exec_kind` column or explicit `counts_as_activity` flag).
 
 ### V4 — Unowned Resource Leaks & Missing 2-Minute Create Deadline (INV-4)
@@ -92,8 +92,8 @@ All five violations below are confirmed against the real Go code with determinis
   - **V4b (no 2m create deadline):** `Service.create` passes the caller's `ctx` directly to `s.driver.Create(ctx, plan.spec)` with no 2-minute deadline timer; a hung Docker call holds the `createGate` and `creating` row past 2 minutes.
   - **V4 Docker (partial create cleanup failure):** `ContainerStart` fails and the best-effort `VolumeRemove` transiently fails; the managed volume stays leaked in Docker Engine with no running sweep to reclaim it.
 - **Failing Go tests:**
-  - `TestAudit_V4a_INV4_ReplyLostCreateLeaksPast5Minutes` and `TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline` in [audit_violations_test.go](file:///home/brendatama/arcana/internal/orchestrator/audit_violations_test.go)
-  - `TestAudit_V4_Docker_PartialCreateCleanupFailureLeaksVolume` in [audit_v4_docker_test.go](file:///home/brendatama/arcana/internal/runtime/docker/audit_v4_docker_test.go)
+  - `TestAudit_V4a_INV4_ReplyLostCreateLeaksPast5Minutes` and `TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
+  - `TestAudit_V4_Docker_PartialCreateCleanupFailureLeaksVolume` in [audit_v4_docker_test.go](../internal/runtime/docker/audit_v4_docker_test.go)
 - **Smallest design change:**
   1. Wrap `driver.Create` in `Service.create` with a 2-minute deadline (`min(ctx deadline, now + 2m)`).
   2. Add a periodic background orphan sweep (e.g., every 60s) calling `PruneOrphans` with a safe ownership snapshot (see Future-Sweep Requirement below), deleting only resources whose `sandbox_id` is absent from DB, pool, active creates, and active pool handovers, and marking health degraded if sweep deletions fail repeatedly.
@@ -102,7 +102,7 @@ All five violations below are confirmed against the real Go code with determinis
 - **Severity:** Low (documentation-only prefix, not routable on the public internet and not a local host/metadata address, though IANA marks `Globally Reachable: False`)
 - **Location:** `internal/netpolicy/policy.go:34-45` (`Public`)
 - **Short trace:** `netpolicy.Public(netip.MustParseAddr("3fff::1"))` returns `true`, whereas the live IANA IPv6 Special-Purpose Address Registry (read 2026-12-15) lists `3fff::/20` (RFC 9637, "Documentation") as `Globally Reachable: False`.
-- **Failing Go test:** `TestAudit_V5_INV7_PublicAcceptsRFC9637Doc3fff` in [audit_v5_inv7_test.go](file:///home/brendatama/arcana/internal/netpolicy/audit_v5_inv7_test.go)
+- **Failing Go test:** `TestAudit_V5_INV7_PublicAcceptsRFC9637Doc3fff` in [audit_v5_inv7_test.go](../internal/netpolicy/audit_v5_inv7_test.go)
 - **Smallest design change:** Add `3fff::/20` to `blockedPrefixes` in `internal/netpolicy/policy.go`.
 
 ---

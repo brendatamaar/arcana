@@ -15,6 +15,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/brendatamaar/arcana/internal/api/gen"
 	"github.com/brendatamaar/arcana/internal/audit"
 	"github.com/brendatamaar/arcana/internal/auth"
 	"github.com/brendatamaar/arcana/internal/config"
@@ -233,11 +234,21 @@ func TestAudit_INV6_CompleteRouteMatrix(t *testing.T) {
 		t.Errorf("INV-6 VIOLATION on GET /v1/events (Last-Event-ID=0): leaked keyA or pool event: %s", evRec.Body.String())
 	}
 
-	// 6. GET /v1/overview: keyB must NOT see keyA's active sandboxes or pool fill (only its own 1 sandbox sbxB).
+	// 6. GET /v1/overview: keyB MUST see exactly its own 1 sandbox (sbxB), no pool fill, and none of keyA's sandboxes or terminations.
 	mark("GET", "/v1/overview")
 	w = doReq("GET", "/v1/overview", secretB, "", "", nil)
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), sbxA.ID) || strings.Contains(w.Body.String(), `"count":2`) {
-		t.Errorf("INV-6 VIOLATION on GET /v1/overview: status=%d body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /v1/overview status=%d body=%s", w.Code, w.Body.String())
+	}
+	var ov gen.Overview
+	if err := json.Unmarshal(w.Body.Bytes(), &ov); err != nil {
+		t.Fatalf("decode GET /v1/overview: %v body=%s", err, w.Body.String())
+	}
+	if len(ov.SandboxesByTemplate) != 1 || ov.SandboxesByTemplate[0].Template != "base" || ov.SandboxesByTemplate[0].Count != 1 {
+		t.Errorf("INV-6 VIOLATION on GET /v1/overview: keyB SandboxesByTemplate=%+v, want exactly 1 'base' sandbox", ov.SandboxesByTemplate)
+	}
+	if len(ov.Pool) != 0 || len(ov.RecentTerminations) != 0 || strings.Contains(w.Body.String(), sbxA.ID) {
+		t.Errorf("INV-6 VIOLATION on GET /v1/overview: keyB saw pool/terminations/keyA data: %s", w.Body.String())
 	}
 
 	// 7. Admin-only routes: keyB MUST get 403.

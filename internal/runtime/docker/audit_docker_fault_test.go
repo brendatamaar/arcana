@@ -276,4 +276,7 @@ func TestAudit_Docker_DestroyReplyLostRecoversOnRetry(t *testing.T) {
 	if len(engine.containers) != 0 {
 		t.Fatalf("expected 0 containers after retry Destroy, got %d", len(engine.containers))
 	}
+	if _, ok := engine.volumes[inst.ID+"-ws"]; ok || len(engine.volumes) != 0 {
+		t.Fatalf("expected workspace volume %s-ws to be removed after retry Destroy, got %d volume(s)", inst.ID, len(engine.volumes))
+	}
 }
