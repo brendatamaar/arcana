@@ -1,0 +1,214 @@
+STEP creating created running true
+STEP creating create_failed failed true
+STEP creating destroy_requested creating false
+STEP creating destroyed_instance creating false
+STEP creating expired_instance creating false
+STEP creating lost_instance failed true
+STEP running created running false
+STEP running create_failed running false
+STEP running destroy_requested destroying true
+STEP running destroyed_instance running false
+STEP running expired_instance running false
+STEP running lost_instance failed true
+STEP destroying created destroying false
+STEP destroying create_failed destroying false
+STEP destroying destroy_requested destroying false
+STEP destroying destroyed_instance destroyed true
+STEP destroying expired_instance expired true
+STEP destroying lost_instance failed true
+STEP destroyed created destroyed false
+STEP destroyed create_failed destroyed false
+STEP destroyed destroy_requested destroyed false
+STEP destroyed destroyed_instance destroyed false
+STEP destroyed expired_instance destroyed false
+STEP destroyed lost_instance destroyed false
+STEP failed created failed false
+STEP failed create_failed failed false
+STEP failed destroy_requested failed false
+STEP failed destroyed_instance failed false
+STEP failed expired_instance failed false
+STEP failed lost_instance failed false
+STEP expired created expired false
+STEP expired create_failed expired false
+STEP expired destroy_requested expired false
+STEP expired destroyed_instance expired false
+STEP expired expired_instance expired false
+STEP expired lost_instance expired false
+EXEC running command_completed completed persist
+EXEC running cancellation_completed running none
+EXEC running client_cancelled cancelling cancel_and_schedule
+EXEC running helper_failed failed_uncertain destroy_uncertain
+EXEC running hard_deadline failed_deadline destroy_deadline
+EXEC cancelling command_completed await_cancel none
+EXEC cancelling cancellation_completed await_command none
+EXEC cancelling client_cancelled cancelling none
+EXEC cancelling helper_failed failed_uncertain destroy_uncertain
+EXEC cancelling hard_deadline failed_deadline destroy_deadline
+EXEC await_cancel command_completed await_cancel none
+EXEC await_cancel cancellation_completed completed persist
+EXEC await_cancel client_cancelled await_cancel none
+EXEC await_cancel helper_failed failed_uncertain destroy_uncertain
+EXEC await_cancel hard_deadline failed_deadline destroy_deadline
+EXEC await_command command_completed completed persist
+EXEC await_command cancellation_completed await_command none
+EXEC await_command client_cancelled await_command none
+EXEC await_command helper_failed failed_uncertain destroy_uncertain
+EXEC await_command hard_deadline failed_deadline destroy_deadline
+EXEC completed command_completed completed none
+EXEC completed cancellation_completed completed none
+EXEC completed client_cancelled completed none
+EXEC completed helper_failed completed none
+EXEC completed hard_deadline completed none
+EXEC failed_uncertain command_completed failed_uncertain none
+EXEC failed_uncertain cancellation_completed failed_uncertain none
+EXEC failed_uncertain client_cancelled failed_uncertain none
+EXEC failed_uncertain helper_failed failed_uncertain none
+EXEC failed_uncertain hard_deadline failed_uncertain none
+EXEC failed_deadline command_completed failed_deadline none
+EXEC failed_deadline cancellation_completed failed_deadline none
+EXEC failed_deadline client_cancelled failed_deadline none
+EXEC failed_deadline helper_failed failed_deadline none
+EXEC failed_deadline hard_deadline failed_deadline none
+RECONCILE creating false false mark_lost
+RECONCILE creating false true mark_lost
+RECONCILE creating true false mark_lost
+RECONCILE creating true true mark_lost
+RECONCILE running false false mark_lost
+RECONCILE running false true mark_lost
+RECONCILE running true false keep
+RECONCILE running true true remove_interrupted
+RECONCILE destroying false false resume_destroy
+RECONCILE destroying false true resume_destroy
+RECONCILE destroying true false resume_destroy
+RECONCILE destroying true true resume_destroy
+RECONCILE destroyed false false remove_orphan
+RECONCILE destroyed false true remove_orphan
+RECONCILE destroyed true false remove_orphan
+RECONCILE destroyed true true remove_orphan
+RECONCILE failed false false remove_orphan
+RECONCILE failed false true remove_orphan
+RECONCILE failed true false remove_orphan
+RECONCILE failed true true remove_orphan
+RECONCILE expired false false remove_orphan
+RECONCILE expired false true remove_orphan
+RECONCILE expired true false remove_orphan
+RECONCILE expired true true remove_orphan
+EXPIRY creating 5 10 0 0 none
+EXPIRY creating 10 10 0 0 none
+EXPIRY creating 11 10 0 5 none
+EXPIRY creating 4 10 0 5 none
+EXPIRY creating 5 10 0 5 none
+EXPIRY creating 6 10 2 5 none
+EXPIRY creating 7 10 2 5 none
+EXPIRY creating 10 10 0 5 none
+EXPIRY running 5 10 0 0 none
+EXPIRY running 10 10 0 0 ttl
+EXPIRY running 11 10 0 5 ttl
+EXPIRY running 4 10 0 5 none
+EXPIRY running 5 10 0 5 idle
+EXPIRY running 6 10 2 5 none
+EXPIRY running 7 10 2 5 idle
+EXPIRY running 10 10 0 5 ttl
+EXPIRY destroying 5 10 0 0 none
+EXPIRY destroying 10 10 0 0 none
+EXPIRY destroying 11 10 0 5 none
+EXPIRY destroying 4 10 0 5 none
+EXPIRY destroying 5 10 0 5 none
+EXPIRY destroying 6 10 2 5 none
+EXPIRY destroying 7 10 2 5 none
+EXPIRY destroying 10 10 0 5 none
+EXPIRY destroyed 5 10 0 0 none
+EXPIRY destroyed 10 10 0 0 none
+EXPIRY destroyed 11 10 0 5 none
+EXPIRY destroyed 4 10 0 5 none
+EXPIRY destroyed 5 10 0 5 none
+EXPIRY destroyed 6 10 2 5 none
+EXPIRY destroyed 7 10 2 5 none
+EXPIRY destroyed 10 10 0 5 none
+EXPIRY failed 5 10 0 0 none
+EXPIRY failed 10 10 0 0 none
+EXPIRY failed 11 10 0 5 none
+EXPIRY failed 4 10 0 5 none
+EXPIRY failed 5 10 0 5 none
+EXPIRY failed 6 10 2 5 none
+EXPIRY failed 7 10 2 5 none
+EXPIRY failed 10 10 0 5 none
+EXPIRY expired 5 10 0 0 none
+EXPIRY expired 10 10 0 0 none
+EXPIRY expired 11 10 0 5 none
+EXPIRY expired 4 10 0 5 none
+EXPIRY expired 5 10 0 5 none
+EXPIRY expired 6 10 2 5 none
+EXPIRY expired 7 10 2 5 none
+EXPIRY expired 10 10 0 5 none
+IP4 0.0.0.0 false
+IP4 0.255.255.255 false
+IP4 1.1.1.1 true
+IP4 8.8.8.8 true
+IP4 9.255.255.255 true
+IP4 10.0.0.0 false
+IP4 10.255.255.255 false
+IP4 11.0.0.0 true
+IP4 93.184.216.34 true
+IP4 100.63.255.255 true
+IP4 100.64.0.0 false
+IP4 100.127.255.255 false
+IP4 100.128.0.0 true
+IP4 127.0.0.1 false
+IP4 127.255.255.255 false
+IP4 128.0.0.0 true
+IP4 169.254.0.0 false
+IP4 169.254.169.254 false
+IP4 169.255.0.0 true
+IP4 172.15.255.255 true
+IP4 172.16.0.0 false
+IP4 172.31.255.255 false
+IP4 172.32.0.0 true
+IP4 192.0.0.0 false
+IP4 192.0.0.255 false
+IP4 192.0.1.0 true
+IP4 192.0.2.0 false
+IP4 192.0.2.255 false
+IP4 192.0.3.0 true
+IP4 192.88.99.0 false
+IP4 192.168.0.1 false
+IP4 192.168.255.255 false
+IP4 192.169.0.0 true
+IP4 198.18.0.0 false
+IP4 198.19.255.255 false
+IP4 198.20.0.0 true
+IP4 198.51.100.1 false
+IP4 203.0.113.1 false
+IP4 223.255.255.255 true
+IP4 224.0.0.0 false
+IP4 240.0.0.0 false
+IP4 255.255.255.255 false
+IP6 :: false
+IP6 ::1 false
+IP6 ::ffff:127.0.0.1 false
+IP6 ::ffff:10.0.0.1 false
+IP6 ::ffff:169.254.169.254 false
+IP6 ::ffff:93.184.216.34 true
+IP6 64:ff9b::1 false
+IP6 100::1 false
+IP6 2001:0::1 false
+IP6 2001:2::1 false
+IP6 2001:db8::1 false
+IP6 2001:4860:4860::8888 true
+IP6 2002::1 false
+IP6 2606:4700:4700::1111 true
+IP6 3fff::1 false
+IP6 3fff:0fff::1 false
+IP6 3fff:1000::1 true
+IP6 fc00::1 false
+IP6 fe80::1 false
+IP6 ff02::1 false
+ACCESS false 1 1 allow
+ACCESS false 1 2 not_found
+ACCESS true 1 2 allow
+ACCESS true 1 1 allow
+EVENT false 1 false 1 true
+EVENT false 1 false 2 false
+EVENT false 1 true 0 false
+EVENT true 1 false 2 true
+EVENT true 1 true 0 true
