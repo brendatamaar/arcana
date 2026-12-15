@@ -283,7 +283,7 @@ Reference host: Linux, 4 vCPU, 8 GB RAM, SSD, Docker with `runsc`, `base` templa
 
 ### 9.1 Overview
 
-```
+```text
  Agents / CLI / MCP / SDKs / Web dashboard (browser)
             │  HTTPS (via user's reverse proxy) or localhost HTTP + WebSocket + SSE
             ▼

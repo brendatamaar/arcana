@@ -19,6 +19,7 @@ Detailed technical reference for AI coding agents working in this repository. Fo
 If these documents conflict, **stop**, note the conflict, and ask. Never resolve a conflict by weakening a security requirement.
 
 **Stop and ask** instead of guessing when:
+
 - a phase DoD or acceptance criterion cannot be met as written;
 - a change would relax any default in PRD §12 (security) or §8.1;
 - a new dependency outside the approved list is needed;
@@ -52,7 +53,7 @@ If these documents conflict, **stop**, note the conflict, and ask. Never resolve
 
 ## Repository layout
 
-```
+```text
 cmd/
   arcana/              main binary, Cobra commands
   sbx-exec/            in-sandbox exec helper (stdlib only)
