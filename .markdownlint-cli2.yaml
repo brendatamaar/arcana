@@ -7,3 +7,5 @@ globs:
   - "docs/security.md"
   - "docs/configuration.md"
   - "docs/networking.md"
+ignores:
+  - "CLAUDE.md"
