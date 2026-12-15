@@ -322,8 +322,9 @@ module q1_lifecycle_reconcile {
   }
 
   // Server crash wipes in-memory state; DB and Docker persist.
+  // May happen while server is "up" OR mid-reconciliation ("reconciling").
   action serverCrash: bool = all {
-    serverState == "up",
+    serverState == "up" or serverState == "reconciling",
     serverState' = "crashed",
     inFlightCreate' = S.mapBy(_ => "none"),
     dbPhase' = dbPhase,

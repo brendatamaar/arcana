@@ -86,6 +86,7 @@ module q4_resource_ownership_fixed {
   action createStart(s: str): bool = all {
     dbPhase.get(s) == "none",
     createStage.get(s) == "none",
+    resCount.get(s) == 0,
     not(inPool.contains(s)),
     not(activeCreates.contains(s)),
     dbPhase' = dbPhase.set(s, "creating"),
@@ -128,6 +129,120 @@ module q4_resource_ownership_fixed {
       lastAction' = "createNextDockerResource",
       lastParams' = { sbx: s, resCount: nextN, arg: "" },
     }
+  }
+
+  // Cold create succeeds: transitions DB to running and releases activeCreates.
+  action createFinishRunning(s: str): bool = all {
+    createStage.get(s) == "creating_res",
+    resCount.get(s) == 4,
+    dbPhase.get(s) == "creating",
+    dbPhase' = dbPhase.set(s, "running"),
+    createStage' = createStage.set(s, "stopped"),
+    activeCreates' = activeCreates.exclude(Set(s)),
+    clock' = clock,
+    createStartedAt' = createStartedAt,
+    createUncancellable' = createUncancellable,
+    inPool' = inPool,
+    resCount' = resCount,
+    ownerEndedAt' = ownerEndedAt,
+    sweepStage' = sweepStage,
+    sweepListed' = sweepListed,
+    sweepToDelete' = sweepToDelete,
+    sweepDeletedOwned' = sweepDeletedOwned,
+    healthy' = healthy,
+    lastAction' = "createFinishRunning",
+    lastParams' = { sbx: s, resCount: 4, arg: "" },
+  }
+
+  // Pool fill in progress: resources are created BEFORE pool membership, tracked in activeCreates.
+  action poolFillStart(s: str): bool = all {
+    dbPhase.get(s) == "none",
+    createStage.get(s) == "none",
+    resCount.get(s) == 0,
+    not(inPool.contains(s)),
+    not(activeCreates.contains(s)),
+    createStage' = createStage.set(s, "reserved"),
+    createStartedAt' = createStartedAt.set(s, clock),
+    activeCreates' = activeCreates.union(Set(s)),
+    clock' = clock,
+    dbPhase' = dbPhase,
+    createUncancellable' = createUncancellable,
+    inPool' = inPool,
+    resCount' = resCount,
+    ownerEndedAt' = ownerEndedAt,
+    sweepStage' = sweepStage,
+    sweepListed' = sweepListed,
+    sweepToDelete' = sweepToDelete,
+    sweepDeletedOwned' = sweepDeletedOwned,
+    healthy' = healthy,
+    lastAction' = "poolFillStart",
+    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "" },
+  }
+
+  action poolFillCommit(s: str): bool = all {
+    dbPhase.get(s) == "none",
+    createStage.get(s) == "creating_res",
+    resCount.get(s) == 4,
+    activeCreates.contains(s),
+    inPool' = inPool.union(Set(s)),
+    activeCreates' = activeCreates.exclude(Set(s)),
+    createStage' = createStage.set(s, "stopped"),
+    clock' = clock,
+    dbPhase' = dbPhase,
+    createStartedAt' = createStartedAt,
+    createUncancellable' = createUncancellable,
+    resCount' = resCount,
+    ownerEndedAt' = ownerEndedAt,
+    sweepStage' = sweepStage,
+    sweepListed' = sweepListed,
+    sweepToDelete' = sweepToDelete,
+    sweepDeletedOwned' = sweepDeletedOwned,
+    healthy' = healthy,
+    lastAction' = "poolFillCommit",
+    lastParams' = { sbx: s, resCount: 4, arg: "" },
+  }
+
+  // Failed sweep delete: resources stay, sweep returns to idle to retry.
+  action sweepDeleteFail: bool = all {
+    sweepStage == "checked",
+    sweepToDelete != Set(),
+    sweepStage' = "idle",
+    sweepListed' = Set(),
+    sweepToDelete' = Set(),
+    clock' = clock,
+    dbPhase' = dbPhase,
+    createStage' = createStage,
+    createStartedAt' = createStartedAt,
+    createUncancellable' = createUncancellable,
+    activeCreates' = activeCreates,
+    inPool' = inPool,
+    resCount' = resCount,
+    ownerEndedAt' = ownerEndedAt,
+    sweepDeletedOwned' = sweepDeletedOwned,
+    healthy' = healthy,
+    lastAction' = "sweepDeleteFail",
+    lastParams' = { sbx: "", resCount: 0, arg: "delete_failed" },
+  }
+
+  // Server crash during create: wipes in-memory activeCreates & inPool; resources become unowned for restart reconcile.
+  action serverCrashDuringCreate: bool = all {
+    activeCreates != Set(),
+    activeCreates' = Set(),
+    inPool' = Set(),
+    createStage' = S.mapBy(s => if (createStage.get(s) != "none") "stopped" else "none"),
+    dbPhase' = S.mapBy(s => if (dbPhase.get(s) == "creating") "failed" else dbPhase.get(s)),
+    ownerEndedAt' = S.mapBy(s => if (resCount.get(s) > 0 and dbPhase.get(s) != "running" and dbPhase.get(s) != "destroying" and ownerEndedAt.get(s) == -1) clock else ownerEndedAt.get(s)),
+    sweepStage' = "idle",
+    sweepListed' = Set(),
+    sweepToDelete' = Set(),
+    clock' = clock,
+    createStartedAt' = createStartedAt,
+    createUncancellable' = createUncancellable,
+    resCount' = resCount,
+    sweepDeletedOwned' = sweepDeletedOwned,
+    healthy' = healthy,
+    lastAction' = "serverCrashDuringCreate",
+    lastParams' = { sbx: "", resCount: 0, arg: "crash" },
   }
 
   action createCancelDeadline(s: str): bool = all {
@@ -317,6 +432,9 @@ module q4_resource_ownership_fixed {
     any {
       createStart(s),
       createNextDockerResource(s),
+      createFinishRunning(s),
+      poolFillStart(s),
+      poolFillCommit(s),
       createCancelDeadline(s),
       nondet arg = Set("docker_failed", "docker_reply_lost", "finished_while_cancelling").oneOf()
       createStopAndRelease(s, arg),
@@ -326,6 +444,8 @@ module q4_resource_ownership_fixed {
     sweepList,
     sweepCheckOwner,
     sweepDelete,
+    sweepDeleteFail,
+    serverCrashDuringCreate,
     tick,
   }
 

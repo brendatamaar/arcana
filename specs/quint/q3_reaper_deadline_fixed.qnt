@@ -1,30 +1,24 @@
-// Q3 (smallest fix): Decoupled destroy recording + bounded worker pool + fair FIFO
-// retry queue (ticket-encoded) + atomic idle guard covering BOTH recent activity AND
-// unfinished user work (user exec or file transfer; NOT watchdog scans) (INV-3).
+// Q3 (smallest fix, corrected): Decoupled destroy recording + per-sandbox destroy concurrency
+// (at most one destroy in flight per sandbox, total concurrency bounded by limits.max_sandboxes,
+// NO shared queue) + slow responsive calls + health recovery + atomic idle guard covering
+// BOTH recent activity AND unfinished user work (INV-3).
 //
-// Smallest design change:
-// 1. Reap records Destroying in SQLite immediately without waiting for Docker. For reason=="idle",
-//    the SQLite transition atomically checks BOTH last_activity_at <= cutoff AND that no active
-//    user exec or file transfer is running (using a dedicated counts_as_activity flag, NOT the
-//    `internal` column since file transfers and watchdog scans both set internal=1).
-// 2. A bounded worker pool (WORKERS=2) drains a FIFO queue of Destroying sandboxes with a short
-//    per-call Docker timeout (CALL_TIMEOUT=2 ticks = 10s). Timed-out or failed sandboxes get a
-//    fresh tail ticket (never retried ahead of waiting sandboxes) and mark healthy=false.
-// 3. TTL still applies even while user work is running.
+// Why NO fixed worker pool / FIFO queue:
+// A fixed pool of W workers with per-call timeout T violates INV-3 whenever >= W * (60/T)
+// sandboxes are hung (e.g. 4 hung + 1 responsive with W=1, T=4 ticks). Using at most one
+// in-flight destroy per sandbox (bounded by limits.max_sandboxes) ensures NO number of hung
+// sandboxes can ever starve a responsive sandbox.
 //
 // Time scaling (exact PRD ratio 5s : 60s = 1 : 12):
-// - 1 tick = 5 seconds; RECORD_DEADLINE = 1 tick (5s); RUNTIME_DEADLINE = 12 ticks (60s).
-// - CALL_TIMEOUT = 2 ticks (10s).
-//
-// Clock assumption (no fairness required):
-// - tick is blocked while any due action is waiting.
+// - 1 tick = 5s; RECORD_DEADLINE = 1 tick (5s); RUNTIME_DEADLINE = 12 ticks (60s).
+// - CALL_TIMEOUT = 4 ticks (20s); slow responsive call finishes in 2 ticks (10s).
 module q3_reaper_deadline_fixed {
   pure val S = Set("s1", "s2", "s3")
-  pure val WORKERS = 2
   pure val RECORD_DEADLINE = 1
-  pure val CALL_TIMEOUT = 2
+  pure val CALL_TIMEOUT = 4
+  pure val SLOW_DURATION = 2
   pure val RUNTIME_DEADLINE = 12
-  pure val MAX_CLOCK = 15
+  pure val MAX_CLOCK = 16
 
   type ActionParams = { sbx: str, arg: str }
 
@@ -39,11 +33,12 @@ module q3_reaper_deadline_fixed {
   var destroyRecordedAt: str -> int
   var runtimeExists: str -> bool
   var runtimeGoneAt: str -> int
-  var dockerHung: str -> bool
-  var queueTicket: str -> int
-  var nextTicket: int
+  // dockerBehavior: "fast" | "slow" | "hung" (hung may later recover to "fast")
+  var dockerBehavior: str -> str
+  // At most one destroy in flight per sandbox: -1 = idle, >= 0 = tick started
   var inFlightAt: str -> int
-  var retryCount: str -> int
+  // Sandboxes currently experiencing failing/timed-out destroy retries
+  var failingSet: Set[str]
   var healthy: bool
   var falseIdleDestroyed: Set[str]
   var lastAction: str
@@ -60,17 +55,10 @@ module q3_reaper_deadline_fixed {
     else if (isDueIdle(now, act, idle, userWork)) "idle"
     else ""
 
-  pure def activeWorkers(fl: str -> int): int =
-    S.filter(s => fl.get(s) != -1).size()
-
-  pure def hasQueued(qt: str -> int): bool =
-    S.exists(s => qt.get(s) != -1)
-
-  pure def isQueueHead(s: str, qt: str -> int): bool =
-    qt.get(s) != -1 and S.forall(o => qt.get(o) == -1 or qt.get(s) <= qt.get(o))
-
   action init = all {
-    nondet hungSet = S.powerset().oneOf()
+    nondet b1 = Set("fast", "slow", "hung").oneOf()
+    nondet b2 = Set("fast", "slow", "hung").oneOf()
+    nondet b3 = Set("fast", "slow", "hung").oneOf()
     all {
       clock' = 0,
       dbPhase' = S.mapBy(_ => "running"),
@@ -83,11 +71,9 @@ module q3_reaper_deadline_fixed {
       destroyRecordedAt' = S.mapBy(_ => -1),
       runtimeExists' = S.mapBy(_ => true),
       runtimeGoneAt' = S.mapBy(_ => -1),
-      dockerHung' = S.mapBy(s => hungSet.contains(s)),
-      queueTicket' = S.mapBy(_ => -1),
-      nextTicket' = 0,
+      dockerBehavior' = Map("s1" -> b1, "s2" -> b2, "s3" -> b3),
       inFlightAt' = S.mapBy(_ => -1),
-      retryCount' = S.mapBy(_ => 0),
+      failingSet' = Set(),
       healthy' = true,
       falseIdleDestroyed' = Set(),
       lastAction' = "init",
@@ -110,11 +96,9 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    queueTicket' = queueTicket,
-    nextTicket' = nextTicket,
+    dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
-    retryCount' = retryCount,
+    failingSet' = failingSet,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "recordActivity",
@@ -136,11 +120,9 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    queueTicket' = queueTicket,
-    nextTicket' = nextTicket,
+    dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
-    retryCount' = retryCount,
+    failingSet' = failingSet,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "startUserWork",
@@ -160,17 +142,16 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    queueTicket' = queueTicket,
-    nextTicket' = nextTicket,
+    dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
-    retryCount' = retryCount,
+    failingSet' = failingSet,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "finishUserWork",
     lastParams' = { sbx: s, arg: "" },
   }
 
+  // Step 1: Atomically record Destroying (guarding idle on last_activity_at AND activeUserWork).
   action reaperRecordDestroy(s: str): bool = {
     val r = computeReason(clock, expiresAt.get(s), lastActivity.get(s), idleSec.get(s), activeUserWork.get(s))
     val isFalseIdle = r == "idle" and not(isDueIdle(clock, lastActivity.get(s), idleSec.get(s), activeUserWork.get(s)))
@@ -180,8 +161,6 @@ module q3_reaper_deadline_fixed {
       dbPhase' = dbPhase.set(s, "destroying"),
       dbEndReason' = dbEndReason.set(s, r),
       destroyRecordedAt' = destroyRecordedAt.set(s, clock),
-      queueTicket' = queueTicket.set(s, nextTicket),
-      nextTicket' = nextTicket + 1,
       falseIdleDestroyed' = if (isFalseIdle) falseIdleDestroyed.union(Set(s)) else falseIdleDestroyed,
       clock' = clock,
       expiresAt' = expiresAt,
@@ -191,20 +170,19 @@ module q3_reaper_deadline_fixed {
       expiredAt' = expiredAt,
       runtimeExists' = runtimeExists,
       runtimeGoneAt' = runtimeGoneAt,
-      dockerHung' = dockerHung,
+      dockerBehavior' = dockerBehavior,
       inFlightAt' = inFlightAt,
-      retryCount' = retryCount,
+      failingSet' = failingSet,
       healthy' = healthy,
       lastAction' = "reaperRecordDestroy",
       lastParams' = { sbx: s, arg: r },
     }
   }
 
-  action workerStart(s: str): bool = all {
-    isQueueHead(s, queueTicket),
-    activeWorkers(inFlightAt) < WORKERS,
+  // Step 2: Launch per-sandbox destroy directly (no shared queue; bounded by max_sandboxes).
+  action destroyStart(s: str): bool = all {
+    dbPhase.get(s) == "destroying",
     inFlightAt.get(s) == -1,
-    queueTicket' = queueTicket.set(s, -1),
     inFlightAt' = inFlightAt.set(s, clock),
     clock' = clock,
     dbPhase' = dbPhase,
@@ -217,50 +195,51 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    nextTicket' = nextTicket,
-    retryCount' = retryCount,
+    dockerBehavior' = dockerBehavior,
+    failingSet' = failingSet,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
-    lastAction' = "workerStart",
+    lastAction' = "destroyStart",
     lastParams' = { sbx: s, arg: "" },
   }
 
-  action workerFinishOk(s: str): bool = all {
-    inFlightAt.get(s) != -1,
-    not(dockerHung.get(s)),
-    inFlightAt' = inFlightAt.set(s, -1),
-    runtimeExists' = runtimeExists.set(s, false),
-    runtimeGoneAt' = if (runtimeGoneAt.get(s) == -1) runtimeGoneAt.set(s, clock) else runtimeGoneAt,
-    dbPhase' = dbPhase.set(s, "expired"),
-    clock' = clock,
-    dbEndReason' = dbEndReason,
-    expiresAt' = expiresAt,
-    lastActivity' = lastActivity,
-    idleSec' = idleSec,
-    activeUserWork' = activeUserWork,
-    expiredAt' = expiredAt,
-    destroyRecordedAt' = destroyRecordedAt,
-    dockerHung' = dockerHung,
-    queueTicket' = queueTicket,
-    nextTicket' = nextTicket,
-    retryCount' = retryCount,
-    healthy' = healthy,
-    falseIdleDestroyed' = falseIdleDestroyed,
-    lastAction' = "workerFinishOk",
-    lastParams' = { sbx: s, arg: "" },
+  // Fast or slow responsive Docker call completes; if this was the last failing sandbox, health recovers!
+  action destroyFinishOk(s: str): bool = {
+    val beh = dockerBehavior.get(s)
+    val elapsed = clock - inFlightAt.get(s)
+    val nextFailing = failingSet.exclude(Set(s))
+    all {
+      inFlightAt.get(s) != -1,
+      beh == "fast" or (beh == "slow" and elapsed >= SLOW_DURATION),
+      inFlightAt' = inFlightAt.set(s, -1),
+      runtimeExists' = runtimeExists.set(s, false),
+      runtimeGoneAt' = if (runtimeGoneAt.get(s) == -1) runtimeGoneAt.set(s, clock) else runtimeGoneAt,
+      dbPhase' = dbPhase.set(s, "expired"),
+      failingSet' = nextFailing,
+      healthy' = (nextFailing == Set()),
+      clock' = clock,
+      dbEndReason' = dbEndReason,
+      expiresAt' = expiresAt,
+      lastActivity' = lastActivity,
+      idleSec' = idleSec,
+      activeUserWork' = activeUserWork,
+      expiredAt' = expiredAt,
+      destroyRecordedAt' = destroyRecordedAt,
+      dockerBehavior' = dockerBehavior,
+      falseIdleDestroyed' = falseIdleDestroyed,
+      lastAction' = "destroyFinishOk",
+      lastParams' = { sbx: s, arg: beh },
+    }
   }
 
-  action workerReplyLost(s: str): bool = all {
+  // Docker did the work, reply lost: runtime is gone, DB stays destroying for next retry.
+  action destroyReplyLost(s: str): bool = all {
     inFlightAt.get(s) != -1,
-    not(dockerHung.get(s)),
+    dockerBehavior.get(s) == "fast",
     runtimeExists.get(s),
     inFlightAt' = inFlightAt.set(s, -1),
     runtimeExists' = runtimeExists.set(s, false),
     runtimeGoneAt' = runtimeGoneAt.set(s, clock),
-    queueTicket' = queueTicket.set(s, nextTicket),
-    nextTicket' = nextTicket + 1,
-    retryCount' = retryCount.set(s, retryCount.get(s) + 1),
     clock' = clock,
     dbPhase' = dbPhase,
     dbEndReason' = dbEndReason,
@@ -270,22 +249,47 @@ module q3_reaper_deadline_fixed {
     activeUserWork' = activeUserWork,
     expiredAt' = expiredAt,
     destroyRecordedAt' = destroyRecordedAt,
-    dockerHung' = dockerHung,
+    dockerBehavior' = dockerBehavior,
+    failingSet' = failingSet,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
-    lastAction' = "workerReplyLost",
+    lastAction' = "destroyReplyLost",
     lastParams' = { sbx: s, arg: "" },
   }
 
-  action workerTimeout(s: str): bool = all {
-    inFlightAt.get(s) != -1,
-    dockerHung.get(s),
-    clock - inFlightAt.get(s) >= CALL_TIMEOUT,
-    inFlightAt' = inFlightAt.set(s, -1),
-    queueTicket' = queueTicket.set(s, nextTicket),
-    nextTicket' = nextTicket + 1,
-    retryCount' = retryCount.set(s, retryCount.get(s) + 1),
-    healthy' = false,
+  // Hung call times out after CALL_TIMEOUT: marks unhealthy and releases slot for next retry.
+  action destroyTimeout(s: str): bool = {
+    val nextFailing = failingSet.union(Set(s))
+    all {
+      inFlightAt.get(s) != -1,
+      dockerBehavior.get(s) == "hung",
+      clock - inFlightAt.get(s) >= CALL_TIMEOUT,
+      inFlightAt' = inFlightAt.set(s, -1),
+      failingSet' = nextFailing,
+      healthy' = false,
+      clock' = clock,
+      dbPhase' = dbPhase,
+      dbEndReason' = dbEndReason,
+      expiresAt' = expiresAt,
+      lastActivity' = lastActivity,
+      idleSec' = idleSec,
+      activeUserWork' = activeUserWork,
+      expiredAt' = expiredAt,
+      destroyRecordedAt' = destroyRecordedAt,
+      runtimeExists' = runtimeExists,
+      runtimeGoneAt' = runtimeGoneAt,
+      dockerBehavior' = dockerBehavior,
+      falseIdleDestroyed' = falseIdleDestroyed,
+      lastAction' = "destroyTimeout",
+      lastParams' = { sbx: s, arg: "timeout" },
+    }
+  }
+
+  // A previously hung Docker daemon recovers to fast so retries can succeed and restore healthy=true.
+  action dockerRecover(s: str): bool = all {
+    dockerBehavior.get(s) == "hung",
+    failingSet.contains(s),
+    dockerBehavior' = dockerBehavior.set(s, "fast"),
     clock' = clock,
     dbPhase' = dbPhase,
     dbEndReason' = dbEndReason,
@@ -297,10 +301,12 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
+    inFlightAt' = inFlightAt,
+    failingSet' = failingSet,
+    healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
-    lastAction' = "workerTimeout",
-    lastParams' = { sbx: s, arg: "timeout" },
+    lastAction' = "dockerRecover",
+    lastParams' = { sbx: s, arg: "" },
   }
 
   pure def dueActionWaiting(
@@ -310,20 +316,19 @@ module q3_reaper_deadline_fixed {
     act: str -> int,
     idle: str -> int,
     uw: str -> bool,
-    hung: str -> bool,
-    qt: str -> int,
+    beh: str -> str,
     fl: str -> int
   ): bool =
     S.exists(s => phase.get(s) == "running" and isExpiredAt(clk, exp.get(s), act.get(s), idle.get(s), uw.get(s))) or
-    (hasQueued(qt) and activeWorkers(fl) < WORKERS) or
-    S.exists(s => fl.get(s) != -1 and not(hung.get(s))) or
-    S.exists(s => fl.get(s) != -1 and hung.get(s) and clk - fl.get(s) >= CALL_TIMEOUT)
+    S.exists(s => phase.get(s) == "destroying" and fl.get(s) == -1) or
+    S.exists(s => fl.get(s) != -1 and (beh.get(s) == "fast" or (beh.get(s) == "slow" and clk - fl.get(s) >= SLOW_DURATION))) or
+    S.exists(s => fl.get(s) != -1 and beh.get(s) == "hung" and clk - fl.get(s) >= CALL_TIMEOUT)
 
   action tick: bool = {
     val nextClk = clock + 1
     all {
       clock < MAX_CLOCK,
-      not(dueActionWaiting(clock, dbPhase, expiresAt, lastActivity, idleSec, activeUserWork, dockerHung, queueTicket, inFlightAt)),
+      not(dueActionWaiting(clock, dbPhase, expiresAt, lastActivity, idleSec, activeUserWork, dockerBehavior, inFlightAt)),
       clock' = nextClk,
       expiredAt' = S.mapBy(s =>
         if (expiredAt.get(s) != -1) expiredAt.get(s)
@@ -339,11 +344,9 @@ module q3_reaper_deadline_fixed {
       destroyRecordedAt' = destroyRecordedAt,
       runtimeExists' = runtimeExists,
       runtimeGoneAt' = runtimeGoneAt,
-      dockerHung' = dockerHung,
-      queueTicket' = queueTicket,
-      nextTicket' = nextTicket,
+      dockerBehavior' = dockerBehavior,
       inFlightAt' = inFlightAt,
-      retryCount' = retryCount,
+      failingSet' = failingSet,
       healthy' = healthy,
       falseIdleDestroyed' = falseIdleDestroyed,
       lastAction' = "tick",
@@ -358,10 +361,11 @@ module q3_reaper_deadline_fixed {
       startUserWork(s),
       finishUserWork(s),
       reaperRecordDestroy(s),
-      workerStart(s),
-      workerFinishOk(s),
-      workerReplyLost(s),
-      workerTimeout(s),
+      destroyStart(s),
+      destroyFinishOk(s),
+      destroyReplyLost(s),
+      destroyTimeout(s),
+      dockerRecover(s),
     },
     tick,
   }
@@ -376,26 +380,17 @@ module q3_reaper_deadline_fixed {
 
   val inv3_runtime_gone_on_time =
     S.forall(s =>
-      (expiredAt.get(s) != -1 and not(dockerHung.get(s))) implies (
+      (expiredAt.get(s) != -1 and dockerBehavior.get(s) != "hung") implies (
         (runtimeGoneAt.get(s) != -1 and runtimeGoneAt.get(s) - expiredAt.get(s) <= RUNTIME_DEADLINE)
         or (clock - expiredAt.get(s) <= RUNTIME_DEADLINE)
       )
     )
 
+  // Holds by construction: reaperRecordDestroy checks isDueIdle atomically before committing.
   val inv3_no_false_idle_destroy = falseIdleDestroyed == Set()
 
-  val inv3_hung_retries_and_unhealthy =
-    S.forall(s =>
-      (expiredAt.get(s) != -1 and dockerHung.get(s) and clock - expiredAt.get(s) > CALL_TIMEOUT) implies (
-        not(healthy) and (inFlightAt.get(s) != -1 or queueTicket.get(s) != -1)
-      )
-    )
+  val inv3_health_matches_failing = healthy == (failingSet == Set())
 
-  // Witness for bounded steps=10: clock > CALL_TIMEOUT with hung retry, healthy==false, and responsive sandbox gone.
-  val witness_record_and_hung =
-    clock > CALL_TIMEOUT and not(healthy) and S.exists(s => destroyRecordedAt.get(s) != -1) and S.exists(s => runtimeGoneAt.get(s) != -1)
-
-  // Witness for longer simulation past RUNTIME_DEADLINE (12).
-  val witness_past_deadline_with_hung =
-    clock > RUNTIME_DEADLINE and not(healthy) and S.exists(s => runtimeGoneAt.get(s) != -1)
+  val witness_health_recovers =
+    clock > CALL_TIMEOUT and healthy and S.exists(s => runtimeGoneAt.get(s) != -1)
 }

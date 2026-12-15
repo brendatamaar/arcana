@@ -55,7 +55,7 @@ law exec_persist_iff_completed:
   for +i: M.ExecInput
   {M.is_cmd_persist(M.exec_step_cmd(M.exec_step(s, i))) == (Bool.not(M.exec_is_terminal(s)) && M.is_exec_completed(M.exec_step_next(M.exec_step(s, i)))) : Bool}
 
-# parseStatus: missing cleanup proof is never accepted.
+# parseStatus (composition only — Go property/fuzz tests verify raw JSON/status parsing): missing cleanup proof is never accepted.
 law parse_status_requires_cleanup:
   for sz: Bool
   for jv: Bool
@@ -245,7 +245,7 @@ law host_lower_idempotent:
   for cs: List<&2, M.HostChar>
   {M.host_lower(M.host_lower(cs)) == M.host_lower(cs) : List<&2, M.HostChar>}
 
-# Host validation always rejects IP literals.
+# Host validation (composition only — Go property/fuzz tests verify raw netpolicy.Host): always rejects IP literals.
 law host_rejects_ip_literal:
   for lok: Bool
   for alb: Bool
@@ -253,7 +253,7 @@ law host_rejects_ip_literal:
   for ldh: Bool
   {M.host_accept(lok, True{}, alb, neh, ldh) == False{} : Bool}
 
-# Proxy.target: any port other than 80 and 443 is denied (general over all U32 ports).
+# Proxy.target (composition only — Go property/fuzz tests verify real Proxy.target): any port other than 80 and 443 is denied (general over all U32 ports).
 law proxy_target_denies_non_80_443:
   for hv: Bool
   for ha: Bool
@@ -286,7 +286,9 @@ law proxy_target_requires_all_public:
   {M.proxy_target_allow(hv, ha, port, ne, False{}) == False{} : Bool}
 
 # ==============================================================================
-# Group 6 (FR-FS-3): Path validation (pathutil.Clean)
+# Group 6 (FR-FS-3): Path validation (path_accept laws are composition only;
+# seg_clean_idempotent and segs_under_head_mismatch are structural; Go property/fuzz
+# tests verify raw pathutil.Clean).
 # ==============================================================================
 
 law path_rejects_relative:

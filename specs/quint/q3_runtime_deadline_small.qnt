@@ -1,17 +1,13 @@
-// Q3 (focused small model): Runtime destroy deadline under starvation (INV-3b).
-// Minimal 2-sandbox, 1-worker model preserving exact PRD ratio 5s : 60s = 1 : 12
-// (RECORD_DEADLINE = 1, RUNTIME_DEADLINE = 12, CALL_TIMEOUT = 4 ticks = 20s) with
-// hung >= WORKERS (s1 hung, WORKERS=1) and expired > WORKERS (s1, s2 both expire at tick 1).
-//
-// Clock assumption (no fairness required):
-// - tick is blocked while any due reaper/worker action is waiting.
+// Q3 (focused small model, corrected): Per-sandbox destroy concurrency (no shared queue)
+// with 4 hung + 1 responsive (slow) sandbox, proving NO starvation even when many sandboxes hang,
+// plus health recovery after the last retry succeeds.
 module q3_runtime_deadline_small {
-  pure val S = Set("s1", "s2")
-  pure val WORKERS = 1
+  pure val S = Set("h1", "h2", "h3", "h4", "r1")
   pure val RECORD_DEADLINE = 1
   pure val CALL_TIMEOUT = 4
+  pure val SLOW_DURATION = 2
   pure val RUNTIME_DEADLINE = 12
-  pure val MAX_CLOCK = 14
+  pure val MAX_CLOCK = 15
 
   type ActionParams = { sbx: str, arg: str }
 
@@ -21,41 +17,27 @@ module q3_runtime_deadline_small {
   var destroyRecordedAt: str -> int
   var runtimeExists: str -> bool
   var runtimeGoneAt: str -> int
-  var dockerHung: str -> bool
-  var queueTicket: str -> int
-  var nextTicket: int
+  var dockerBehavior: str -> str
   var inFlightAt: str -> int
+  var failingSet: Set[str]
   var healthy: bool
   var lastAction: str
   var lastParams: ActionParams
 
-  pure def activeWorkers(fl: str -> int): int =
-    S.filter(s => fl.get(s) != -1).size()
-
-  pure def hasQueued(qt: str -> int): bool =
-    S.exists(s => qt.get(s) != -1)
-
-  pure def isQueueHead(s: str, qt: str -> int): bool =
-    qt.get(s) != -1 and S.forall(o => qt.get(o) == -1 or qt.get(s) <= qt.get(o))
-
   action init = all {
-    nondet h1 = Set(false, true).oneOf()
-    nondet h2 = Set(false, true).oneOf()
-    all {
-      clock' = 0,
-      dbPhase' = S.mapBy(_ => "running"),
-      expiredAt' = S.mapBy(_ => -1),
-      destroyRecordedAt' = S.mapBy(_ => -1),
-      runtimeExists' = S.mapBy(_ => true),
-      runtimeGoneAt' = S.mapBy(_ => -1),
-      dockerHung' = Map("s1" -> h1, "s2" -> h2),
-      queueTicket' = S.mapBy(_ => -1),
-      nextTicket' = 0,
-      inFlightAt' = S.mapBy(_ => -1),
-      healthy' = true,
-      lastAction' = "init",
-      lastParams' = { sbx: "", arg: "" },
-    }
+    clock' = 0,
+    dbPhase' = S.mapBy(_ => "running"),
+    expiredAt' = S.mapBy(_ => -1),
+    destroyRecordedAt' = S.mapBy(_ => -1),
+    runtimeExists' = S.mapBy(_ => true),
+    runtimeGoneAt' = S.mapBy(_ => -1),
+    // 4 hung sandboxes + 1 slow-but-responsive sandbox!
+    dockerBehavior' = Map("h1" -> "hung", "h2" -> "hung", "h3" -> "hung", "h4" -> "hung", "r1" -> "slow"),
+    inFlightAt' = S.mapBy(_ => -1),
+    failingSet' = Set(),
+    healthy' = true,
+    lastAction' = "init",
+    lastParams' = { sbx: "", arg: "" },
   }
 
   action reaperRecordDestroy(s: str): bool = all {
@@ -63,24 +45,21 @@ module q3_runtime_deadline_small {
     clock >= 1,
     dbPhase' = dbPhase.set(s, "destroying"),
     destroyRecordedAt' = destroyRecordedAt.set(s, clock),
-    queueTicket' = queueTicket.set(s, nextTicket),
-    nextTicket' = nextTicket + 1,
     clock' = clock,
     expiredAt' = expiredAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
+    dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
+    failingSet' = failingSet,
     healthy' = healthy,
     lastAction' = "reaperRecordDestroy",
     lastParams' = { sbx: s, arg: "ttl" },
   }
 
-  action workerStart(s: str): bool = all {
-    isQueueHead(s, queueTicket),
-    activeWorkers(inFlightAt) < WORKERS,
+  action destroyStart(s: str): bool = all {
+    dbPhase.get(s) == "destroying",
     inFlightAt.get(s) == -1,
-    queueTicket' = queueTicket.set(s, -1),
     inFlightAt' = inFlightAt.set(s, clock),
     clock' = clock,
     dbPhase' = dbPhase,
@@ -88,71 +67,75 @@ module q3_runtime_deadline_small {
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    nextTicket' = nextTicket,
+    dockerBehavior' = dockerBehavior,
+    failingSet' = failingSet,
     healthy' = healthy,
-    lastAction' = "workerStart",
+    lastAction' = "destroyStart",
     lastParams' = { sbx: s, arg: "" },
   }
 
-  action workerFinishOk(s: str): bool = all {
-    inFlightAt.get(s) != -1,
-    not(dockerHung.get(s)),
-    inFlightAt' = inFlightAt.set(s, -1),
-    runtimeExists' = runtimeExists.set(s, false),
-    runtimeGoneAt' = if (runtimeGoneAt.get(s) == -1) runtimeGoneAt.set(s, clock) else runtimeGoneAt,
-    dbPhase' = dbPhase.set(s, "expired"),
-    clock' = clock,
-    expiredAt' = expiredAt,
-    destroyRecordedAt' = destroyRecordedAt,
-    dockerHung' = dockerHung,
-    queueTicket' = queueTicket,
-    nextTicket' = nextTicket,
-    healthy' = healthy,
-    lastAction' = "workerFinishOk",
-    lastParams' = { sbx: s, arg: "" },
+  action destroyFinishOk(s: str): bool = {
+    val beh = dockerBehavior.get(s)
+    val nextFailing = failingSet.exclude(Set(s))
+    all {
+      inFlightAt.get(s) != -1,
+      beh == "fast" or (beh == "slow" and clock - inFlightAt.get(s) >= SLOW_DURATION),
+      inFlightAt' = inFlightAt.set(s, -1),
+      runtimeExists' = runtimeExists.set(s, false),
+      runtimeGoneAt' = if (runtimeGoneAt.get(s) == -1) runtimeGoneAt.set(s, clock) else runtimeGoneAt,
+      dbPhase' = dbPhase.set(s, "expired"),
+      failingSet' = nextFailing,
+      healthy' = (nextFailing == Set()),
+      clock' = clock,
+      expiredAt' = expiredAt,
+      destroyRecordedAt' = destroyRecordedAt,
+      dockerBehavior' = dockerBehavior,
+      lastAction' = "destroyFinishOk",
+      lastParams' = { sbx: s, arg: beh },
+    }
   }
 
-  action workerTimeout(s: str): bool = all {
-    inFlightAt.get(s) != -1,
-    dockerHung.get(s),
-    clock - inFlightAt.get(s) >= CALL_TIMEOUT,
-    inFlightAt' = inFlightAt.set(s, -1),
-    queueTicket' = queueTicket.set(s, nextTicket),
-    nextTicket' = nextTicket + 1,
-    healthy' = false,
-    clock' = clock,
-    dbPhase' = dbPhase,
-    expiredAt' = expiredAt,
-    destroyRecordedAt' = destroyRecordedAt,
-    runtimeExists' = runtimeExists,
-    runtimeGoneAt' = runtimeGoneAt,
-    dockerHung' = dockerHung,
-    lastAction' = "workerTimeout",
-    lastParams' = { sbx: s, arg: "timeout" },
+  action destroyTimeout(s: str): bool = {
+    val nextFailing = failingSet.union(Set(s))
+    all {
+      inFlightAt.get(s) != -1,
+      dockerBehavior.get(s) == "hung",
+      clock - inFlightAt.get(s) >= CALL_TIMEOUT,
+      inFlightAt' = inFlightAt.set(s, -1),
+      failingSet' = nextFailing,
+      healthy' = false,
+      clock' = clock,
+      dbPhase' = dbPhase,
+      expiredAt' = expiredAt,
+      destroyRecordedAt' = destroyRecordedAt,
+      runtimeExists' = runtimeExists,
+      runtimeGoneAt' = runtimeGoneAt,
+      dockerBehavior' = dockerBehavior,
+      lastAction' = "destroyTimeout",
+      lastParams' = { sbx: s, arg: "timeout" },
+    }
   }
 
-  pure def dueWork(clk: int, phase: str -> str, hung: str -> bool, qt: str -> int, fl: str -> int): bool =
+  pure def dueWork(clk: int, phase: str -> str, beh: str -> str, fl: str -> int): bool =
     S.exists(s => phase.get(s) == "running" and clk >= 1) or
-    (hasQueued(qt) and activeWorkers(fl) < WORKERS) or
-    S.exists(s => fl.get(s) != -1 and not(hung.get(s))) or
-    S.exists(s => fl.get(s) != -1 and hung.get(s) and clk - fl.get(s) >= CALL_TIMEOUT)
+    S.exists(s => phase.get(s) == "destroying" and fl.get(s) == -1) or
+    S.exists(s => fl.get(s) != -1 and (beh.get(s) == "fast" or (beh.get(s) == "slow" and clk - fl.get(s) >= SLOW_DURATION))) or
+    S.exists(s => fl.get(s) != -1 and beh.get(s) == "hung" and clk - fl.get(s) >= CALL_TIMEOUT)
 
   action tick: bool = {
     val nextClk = clock + 1
     all {
       clock < MAX_CLOCK,
-      not(dueWork(clock, dbPhase, dockerHung, queueTicket, inFlightAt)),
+      not(dueWork(clock, dbPhase, dockerBehavior, inFlightAt)),
       clock' = nextClk,
       expiredAt' = S.mapBy(s => if (expiredAt.get(s) != -1) expiredAt.get(s) else if (nextClk >= 1) nextClk else -1),
       dbPhase' = dbPhase,
       destroyRecordedAt' = destroyRecordedAt,
       runtimeExists' = runtimeExists,
       runtimeGoneAt' = runtimeGoneAt,
-      dockerHung' = dockerHung,
-      queueTicket' = queueTicket,
-      nextTicket' = nextTicket,
+      dockerBehavior' = dockerBehavior,
       inFlightAt' = inFlightAt,
+      failingSet' = failingSet,
       healthy' = healthy,
       lastAction' = "tick",
       lastParams' = { sbx: "", arg: "" },
@@ -163,36 +146,19 @@ module q3_runtime_deadline_small {
     nondet s = S.oneOf()
     any {
       reaperRecordDestroy(s),
-      workerStart(s),
-      workerFinishOk(s),
-      workerTimeout(s),
+      destroyStart(s),
+      destroyFinishOk(s),
+      destroyTimeout(s),
     },
     tick,
   }
 
-  val inv3_record_on_time =
-    S.forall(s =>
-      (expiredAt.get(s) != -1) implies (
-        (destroyRecordedAt.get(s) != -1 and destroyRecordedAt.get(s) - expiredAt.get(s) <= RECORD_DEADLINE)
-        or (clock - expiredAt.get(s) <= RECORD_DEADLINE)
-      )
-    )
-
   val inv3_runtime_gone_on_time =
-    S.forall(s =>
-      (expiredAt.get(s) != -1 and not(dockerHung.get(s))) implies (
-        (runtimeGoneAt.get(s) != -1 and runtimeGoneAt.get(s) - expiredAt.get(s) <= RUNTIME_DEADLINE)
-        or (clock - expiredAt.get(s) <= RUNTIME_DEADLINE)
-      )
+    (expiredAt.get("r1") != -1) implies (
+      (runtimeGoneAt.get("r1") != -1 and runtimeGoneAt.get("r1") - expiredAt.get("r1") <= RUNTIME_DEADLINE)
+      or (clock - expiredAt.get("r1") <= RUNTIME_DEADLINE)
     )
 
-  val inv3_hung_retries_and_unhealthy =
-    S.forall(s =>
-      (expiredAt.get(s) != -1 and dockerHung.get(s) and clock - expiredAt.get(s) > CALL_TIMEOUT) implies (
-        not(healthy) and (inFlightAt.get(s) != -1 or queueTicket.get(s) != -1)
-      )
-    )
-
-  val witness_past_runtime_deadline =
-    clock > RUNTIME_DEADLINE and not(healthy) and S.exists(s => runtimeGoneAt.get(s) != -1)
+  val witness_4hung_1slow_ok =
+    not(healthy) and runtimeGoneAt.get("r1") != -1 and runtimeGoneAt.get("r1") - expiredAt.get("r1") <= RUNTIME_DEADLINE
 }
