@@ -4,11 +4,32 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/runtime/fake"
 )
+
+func waitSignal(t *testing.T, ch <-chan struct{}, label string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("hook %q did not fire within 5s (test refuses to hang)", label)
+	}
+}
+
+func waitErr(t *testing.T, ch <-chan error, label string) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatalf("operation %q did not finish within 5s (test refuses to hang)", label)
+		return nil
+	}
+}
 
 // faultMode controls injected runtime.Driver behavior for audit and trace-replay tests.
 type faultMode uint8

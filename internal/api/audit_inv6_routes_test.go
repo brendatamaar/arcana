@@ -52,7 +52,7 @@ func TestAudit_INV6_CompleteRouteMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secretB, err := keys.Create(ctx, "tenant-b", false)
+	keyBInfo, secretB, err := keys.Create(ctx, "tenant-b", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +64,14 @@ func TestAudit_INV6_CompleteRouteMatrix(t *testing.T) {
 	svc := orchestrator.New(database, driver, cfg, orchestrator.SystemClock{}, aud).WithEvents(bus)
 	handler := New(keys, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg.Limits.Files, svc, Options{Audit: aud, HeartbeatInterval: 50 * time.Millisecond})
 
-	// Seed resources owned by keyA: sandbox sbxA, exec execA, snapshot snapA, and events.
+	// Seed resources owned by keyA (sbxA, execA, snapA) and keyB (sbxB).
 	pA := auth.Principal{ID: keyAInfo.ID}
+	pB := auth.Principal{ID: keyBInfo.ID}
 	sbxA, err := svc.Create(ctx, pA, orchestrator.CreateRequest{Template: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbxB, err := svc.Create(ctx, pB, orchestrator.CreateRequest{Template: "base"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,55 +118,91 @@ func TestAudit_INV6_CompleteRouteMatrix(t *testing.T) {
 		return w
 	}
 
-	// 1. Sandbox-ID path routes: keyB MUST get 404 (not 200, not 403) for keyA's sandbox.
+	// 1. Sandbox-ID path routes: keyB MUST get 404 for keyA's sandbox, AND owner keyA MUST NOT get 404.
 	sandboxPathCases := []struct {
-		method, pattern, urlPath, ctype, body string
+		method, pattern, suffix, ctype, body string
+		needsFreshForOwner                   bool
 	}{
-		{"GET", "/v1/sandboxes/{id}", "/v1/sandboxes/" + sbxA.ID, "", ""},
-		{"DELETE", "/v1/sandboxes/{id}", "/v1/sandboxes/" + sbxA.ID, "", ""},
-		{"POST", "/v1/sandboxes/{id}/keepalive", "/v1/sandboxes/" + sbxA.ID + "/keepalive", "", ""},
-		{"POST", "/v1/sandboxes/{id}/exec", "/v1/sandboxes/" + sbxA.ID + "/exec", "application/json", `{"cmd":["echo","hi"]}`},
-		{"GET", "/v1/sandboxes/{id}/exec/stream", "/v1/sandboxes/" + sbxA.ID + "/exec/stream", "", ""},
-		{"GET", "/v1/sandboxes/{id}/files", "/v1/sandboxes/" + sbxA.ID + "/files?path=/workspace/a", "", ""},
-		{"PUT", "/v1/sandboxes/{id}/files", "/v1/sandboxes/" + sbxA.ID + "/files?path=/workspace/a", "application/octet-stream", "hi"},
-		{"DELETE", "/v1/sandboxes/{id}/files", "/v1/sandboxes/" + sbxA.ID + "/files?path=/workspace/a", "", ""},
-		{"GET", "/v1/sandboxes/{id}/files/list", "/v1/sandboxes/" + sbxA.ID + "/files/list?path=/workspace", "", ""},
-		{"GET", "/v1/sandboxes/{id}/files/archive", "/v1/sandboxes/" + sbxA.ID + "/files/archive?path=/workspace", "", ""},
-		{"PUT", "/v1/sandboxes/{id}/files/archive", "/v1/sandboxes/" + sbxA.ID + "/files/archive?path=/workspace", "application/gzip", "x"},
-		{"POST", "/v1/sandboxes/{id}/snapshots", "/v1/sandboxes/" + sbxA.ID + "/snapshots", "", ""},
-		{"GET", "/v1/sandboxes/{id}/history", "/v1/sandboxes/" + sbxA.ID + "/history", "", ""},
-		{"GET", "/v1/sandboxes/{id}/execs", "/v1/sandboxes/" + sbxA.ID + "/execs?cursor=" + execA, "", ""},
-		{"GET", "/v1/sandboxes/{id}/execs/{exec_id}/output", "/v1/sandboxes/" + sbxA.ID + "/execs/" + execA + "/output", "", ""},
+		{"GET", "/v1/sandboxes/{id}", "", "", "", false},
+		{"POST", "/v1/sandboxes/{id}/keepalive", "/keepalive", "", "", false},
+		{"GET", "/v1/sandboxes/{id}/exec/stream", "/exec/stream", "", "", false},
+		{"GET", "/v1/sandboxes/{id}/history", "/history", "", "", false},
+		{"GET", "/v1/sandboxes/{id}/execs", "/execs?cursor=" + execA, "", "", false},
+		{"GET", "/v1/sandboxes/{id}/execs/{exec_id}/output", "/execs/" + execA + "/output", "", "", false},
+		{"POST", "/v1/sandboxes/{id}/exec", "/exec", "application/json", `{"cmd":["echo","hi"]}`, true},
+		{"GET", "/v1/sandboxes/{id}/files", "/files?path=/workspace/a", "", "", true},
+		{"PUT", "/v1/sandboxes/{id}/files", "/files?path=/workspace/a", "application/octet-stream", "hi", true},
+		{"DELETE", "/v1/sandboxes/{id}/files", "/files?path=/workspace/a", "", "", true},
+		{"GET", "/v1/sandboxes/{id}/files/list", "/files/list?path=/workspace", "", "", true},
+		{"GET", "/v1/sandboxes/{id}/files/archive", "/files/archive?path=/workspace", "", "", true},
+		{"PUT", "/v1/sandboxes/{id}/files/archive", "/files/archive?path=/workspace", "application/gzip", "x", true},
+		{"POST", "/v1/sandboxes/{id}/snapshots", "/snapshots", "", "", true},
+		{"DELETE", "/v1/sandboxes/{id}", "", "", "", true},
 	}
 	for _, tc := range sandboxPathCases {
 		mark(tc.method, tc.pattern)
-		w := doReq(tc.method, tc.urlPath, secretB, tc.ctype, tc.body, nil)
-		if w.Code != http.StatusNotFound {
-			t.Errorf("INV-6 VIOLATION on %s %s (keyB accessing keyA's sandbox): status=%d want 404 body=%s", tc.method, tc.pattern, w.Code, w.Body.String())
+		// Non-owner keyB MUST get 404 on keyA's sandbox.
+		wB := doReq(tc.method, "/v1/sandboxes/"+sbxA.ID+tc.suffix, secretB, tc.ctype, tc.body, nil)
+		if wB.Code != http.StatusNotFound {
+			t.Errorf("INV-6 VIOLATION on %s %s (keyB accessing keyA's sandbox): status=%d want 404 body=%s", tc.method, tc.pattern, wB.Code, wB.Body.String())
+		}
+		// Owner keyA MUST NOT get 404 on its own sandbox (proving the route actually resolves).
+		targetID := sbxA.ID
+		if tc.needsFreshForOwner {
+			fresh, err := svc.Create(ctx, pA, orchestrator.CreateRequest{Template: "base"})
+			if err != nil {
+				t.Fatalf("creating fresh sandbox for owner check on %s %s: %v", tc.method, tc.pattern, err)
+			}
+			targetID = fresh.ID
+		}
+		wA := doReq(tc.method, "/v1/sandboxes/"+targetID+tc.suffix, secretA, tc.ctype, tc.body, nil)
+		if wA.Code == http.StatusNotFound {
+			t.Errorf("owner keyA unexpectedly got 404 on %s %s: body=%s", tc.method, tc.pattern, wA.Body.String())
 		}
 	}
 
-	// 2. Snapshot-ID path routes: keyB MUST get 404 for keyA's snapshot.
+	// 1b. Cross-sandbox exec isolation: keyB's OWN sandbox with keyA's exec ID in path and as cursor.
+	if w := doReq("GET", "/v1/sandboxes/"+sbxB.ID+"/execs/"+execA+"/output", secretB, "", "", nil); w.Code != http.StatusNotFound {
+		t.Errorf("INV-6 VIOLATION: keyB accessing keyA's exec %s via keyB's own sandbox %s returned %d, want 404 (body=%s)", execA, sbxB.ID, w.Code, w.Body.String())
+	}
+	if w := doReq("GET", "/v1/sandboxes/"+sbxB.ID+"/execs?cursor="+execA, secretB, "", "", nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), execA) {
+		t.Errorf("INV-6 VIOLATION: keyB listing execs on own sandbox %s with cursor=%s returned %d body=%s", sbxB.ID, execA, w.Code, w.Body.String())
+	}
+
+	// 2. Snapshot-ID path routes: keyB MUST get 404 for keyA's snapshot, AND owner keyA MUST NOT get 404.
 	snapPathCases := []struct {
 		method, pattern, urlPath, ctype, body string
 	}{
 		{"GET", "/v1/snapshots/{id}", "/v1/snapshots/" + snapA, "", ""},
-		{"DELETE", "/v1/snapshots/{id}", "/v1/snapshots/" + snapA, "", ""},
 		{"POST", "/v1/snapshots/{id}/fork", "/v1/snapshots/" + snapA + "/fork", "application/json", `{"count":1}`},
+		{"DELETE", "/v1/snapshots/{id}", "/v1/snapshots/" + snapA, "", ""},
 	}
 	for _, tc := range snapPathCases {
 		mark(tc.method, tc.pattern)
-		w := doReq(tc.method, tc.urlPath, secretB, tc.ctype, tc.body, nil)
-		if w.Code != http.StatusNotFound {
-			t.Errorf("INV-6 VIOLATION on %s %s (keyB accessing keyA's snapshot): status=%d want 404 body=%s", tc.method, tc.pattern, w.Code, w.Body.String())
+		wB := doReq(tc.method, tc.urlPath, secretB, tc.ctype, tc.body, nil)
+		if wB.Code != http.StatusNotFound {
+			t.Errorf("INV-6 VIOLATION on %s %s (keyB accessing keyA's snapshot): status=%d want 404 body=%s", tc.method, tc.pattern, wB.Code, wB.Body.String())
 		}
 	}
-
-	// 3. Body ID route: POST /v1/sandboxes with from_snapshot=snapA MUST return 404 to keyB!
+	// Body ID route: POST /v1/sandboxes with from_snapshot=snapA MUST return 404 to keyB and NOT 404 to owner keyA!
 	mark("POST", "/v1/sandboxes")
 	w := doReq("POST", "/v1/sandboxes", secretB, "application/json", `{"template":"base","from_snapshot":"`+snapA+`"}`, nil)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("INV-6 VIOLATION on POST /v1/sandboxes (from_snapshot=keyA's snapshot): status=%d want 404 body=%s", w.Code, w.Body.String())
+	}
+	// Owner keyA MUST NOT get 404 on snapshot routes (check GET, fork, from_snapshot, then DELETE last).
+	for _, tc := range []struct {
+		method, urlPath, ctype, body string
+	}{
+		{"GET", "/v1/snapshots/" + snapA, "", ""},
+		{"POST", "/v1/snapshots/" + snapA + "/fork", "application/json", `{"count":1}`},
+		{"POST", "/v1/sandboxes", "application/json", `{"template":"base","from_snapshot":"` + snapA + `"}`},
+		{"DELETE", "/v1/snapshots/" + snapA, "", ""},
+	} {
+		wA := doReq(tc.method, tc.urlPath, secretA, tc.ctype, tc.body, nil)
+		if wA.Code == http.StatusNotFound {
+			t.Errorf("owner keyA unexpectedly got 404 on %s %s: body=%s", tc.method, tc.urlPath, wA.Body.String())
+		}
 	}
 
 	// 4. List + cursor routes: keyB MUST see 0 of keyA's items even when passing keyA's ID as cursor.
@@ -192,10 +233,10 @@ func TestAudit_INV6_CompleteRouteMatrix(t *testing.T) {
 		t.Errorf("INV-6 VIOLATION on GET /v1/events (Last-Event-ID=0): leaked keyA or pool event: %s", evRec.Body.String())
 	}
 
-	// 6. GET /v1/overview: keyB must NOT see keyA's active sandboxes or pool fill.
+	// 6. GET /v1/overview: keyB must NOT see keyA's active sandboxes or pool fill (only its own 1 sandbox sbxB).
 	mark("GET", "/v1/overview")
 	w = doReq("GET", "/v1/overview", secretB, "", "", nil)
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), sbxA.ID) || strings.Contains(w.Body.String(), `"count":1`) {
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), sbxA.ID) || strings.Contains(w.Body.String(), `"count":2`) {
 		t.Errorf("INV-6 VIOLATION on GET /v1/overview: status=%d body=%s", w.Code, w.Body.String())
 	}
 

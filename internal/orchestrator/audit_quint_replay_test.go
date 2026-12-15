@@ -209,7 +209,7 @@ func TestAudit_QuintReplay_Q1_Ordinary(t *testing.T) {
 			for k, g := range inFlightGate {
 				close(g)
 				delete(inFlightGate, k)
-				<-inFlightDone[k]
+				_ = waitErr(t, inFlightDone[k], "inFlightCreate "+k)
 				delete(inFlightDone, k)
 			}
 			svc = New(database, driver, config.Default(), clock)
@@ -229,7 +229,7 @@ func TestAudit_QuintReplay_Q1_Ordinary(t *testing.T) {
 				_, err := svc.Create(ctx, owner, CreateRequest{Template: "base"})
 				done <- err
 			}()
-			<-hit
+			waitSignal(t, hit, "createReserve entered driver.Create")
 			// Find the newly reserved sandbox ID in SQLite.
 			rows, err := database.Queries.ListActiveSandboxes(ctx, owner.ID)
 			if err != nil {
@@ -259,7 +259,7 @@ func TestAudit_QuintReplay_Q1_Ordinary(t *testing.T) {
 			if g, ok := inFlightGate[sbx]; ok {
 				close(g)
 				delete(inFlightGate, sbx)
-				if err := <-inFlightDone[sbx]; err != nil {
+				if err := waitErr(t, inFlightDone[sbx], "createTransitionRunning "+sbx); err != nil {
 					t.Fatalf("step %d (createTransitionRunning): Create returned %v", i, err)
 				}
 				delete(inFlightDone, sbx)
@@ -320,14 +320,14 @@ func TestAudit_QuintReplay_Q2_OrdinaryAndCounterexample(t *testing.T) {
 						driver.setDestroyFault(row.ContainerID.String, faultHang, destroyGate, destroyHit)
 						destroyDone = make(chan error, 1)
 						go func() { destroyDone <- svc.Destroy(ctx, owner, row.ID, "requested") }()
-						<-destroyHit
+						waitSignal(t, destroyHit, "destroyRequest entered driver.Destroy")
 						destroyCommitted = true
 					}
 				case "destroyFinish":
 					if destroyGate != nil {
 						close(destroyGate)
 						destroyGate = nil
-						if err := <-destroyDone; err != nil {
+						if err := waitErr(t, destroyDone, "destroyFinish"); err != nil {
 							t.Fatalf("step %d: Destroy: %v", i, err)
 						}
 					}
@@ -352,7 +352,7 @@ func TestAudit_QuintReplay_Q2_OrdinaryAndCounterexample(t *testing.T) {
 							clock.onNow = nil
 							clock.mu.Unlock()
 							go func() { destroyDone <- svc.Destroy(ctx, owner, row.ID, "requested") }()
-							<-destroyHit
+							waitSignal(t, destroyHit, "watchdogReadRunning Destroy entered driver.Destroy")
 							destroyCommitted = true
 						}
 						clock.mu.Unlock()
@@ -385,7 +385,7 @@ func TestAudit_QuintReplay_Q2_OrdinaryAndCounterexample(t *testing.T) {
 
 			if destroyGate != nil {
 				close(destroyGate)
-				<-destroyDone
+				_ = waitErr(t, destroyDone, "cleanup Destroy")
 			}
 			if tc.expectV1Admit && !admittedAfterDestroy {
 				t.Fatalf("expected V1 counterexample replay to admit watchdog after destroyCommit, but it did not")
@@ -471,7 +471,7 @@ func TestAudit_QuintReplay_Q3_V2AndV3Counterexamples(t *testing.T) {
 						reapStarted = true
 						go func() { reapDone <- svc.Reap(ctx) }()
 						if initHung["s1"] {
-							<-hungHit
+							waitSignal(t, hungHit, "Q3 hung s1 entered driver.Destroy")
 						}
 					}
 				}
@@ -493,7 +493,7 @@ func TestAudit_QuintReplay_Q3_V2AndV3Counterexamples(t *testing.T) {
 			}
 			close(hungGate)
 			if reapStarted {
-				<-reapDone
+				_ = waitErr(t, reapDone, "Q3 Reap cleanup")
 			}
 		})
 	}

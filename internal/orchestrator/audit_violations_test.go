@@ -69,16 +69,18 @@ func TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy(t *testing.T) {
 		clock.onNow = nil
 		clock.mu.Unlock()
 		go func() { destroyDone <- s.Destroy(ctx, owner, row.ID, "requested") }()
-		<-destroyHit // Destroy has committed 'destroying' in SQLite and entered driver.Destroy!
+		waitSignal(t, destroyHit, "Destroy entered driver.Destroy")
 	}
 	clock.mu.Unlock()
 
-	// Run Watch: it reads Running via s.Get, Destroy commits Destroying during Now(),
-	// and Watch STILL proceeds to CreateExec and driver.Exec!
 	_ = s.Watch(ctx)
 
 	close(destroyGate)
-	<-destroyDone
+	_ = waitErr(t, destroyDone, "Destroy completion")
+
+	if !triggered {
+		t.Fatal("test setup error: Watchdog clock.Now hook did not fire")
+	}
 
 	// INV-2: no exec should have been admitted (recorded or launched) after destroy was requested.
 	if calls := driver.execCallCount(); calls > 0 {
@@ -86,117 +88,178 @@ func TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy(t *testing.T) {
 	}
 }
 
+type healthChecker interface {
+	Healthy() bool
+}
+
 // V2 (INV-3, Severity: High): Sequential Reap with no per-call Docker deadline.
-// One hung sandbox destroy starves another expired sandbox past both 5s record and 60s runtime deadlines.
+// Several hung sandboxes at once must NOT block another expired sandbox from being recorded
+// destroying (<= 5s) and removed from runtime (<= 60s), and the server must report unhealthy
+// while retries are failing and healthy again after recovery.
 func TestAudit_V2_INV3_HungDestroyStarvesOtherExpiredSandboxes(t *testing.T) {
 	s, driver, owner, _, clock := auditFixture(t)
 	ctx := context.Background()
 	ttl := int64(60)
-	s1, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s2, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// ListActiveSandboxes orders by ID ASC; hang whichever sorts first so it blocks the second.
-	first, second := s1, s2
-	if s2.ID < s1.ID {
-		first, second = s2, s1
-	}
 
-	hangGate := make(chan struct{})
-	hangHit := make(chan struct{}, 1)
-	driver.setDestroyFault(first.ContainerID.String, faultHang, hangGate, hangHit)
+	// Create 4 sandboxes: 3 will hang on Destroy, 1 (the highest ID so sequential Reap hits it last) stays responsive.
+	sandboxes := make([]string, 0, 4)
+	cids := make(map[string]string, 4)
+	for range 4 {
+		row, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sandboxes = append(sandboxes, row.ID)
+		cids[row.ID] = row.ContainerID.String
+	}
+	// Pick the lexicographically largest ID as the responsive sandbox; the other 3 hang.
+	responsiveIdx := 0
+	for i := 1; i < len(sandboxes); i++ {
+		if sandboxes[i] > sandboxes[responsiveIdx] {
+			responsiveIdx = i
+		}
+	}
+	responsiveID := sandboxes[responsiveIdx]
+	hungIDs := make([]string, 0, 3)
+	hangGates := make([]chan struct{}, 0, 3)
+	anyHangHit := make(chan struct{}, 3)
+	for i, id := range sandboxes {
+		if i == responsiveIdx {
+			continue
+		}
+		hungIDs = append(hungIDs, id)
+		g := make(chan struct{})
+		hangGates = append(hangGates, g)
+		driver.setDestroyFault(cids[id], faultHang, g, anyHangHit)
+	}
+	t.Cleanup(func() {
+		for _, g := range hangGates {
+			select {
+			case <-g:
+			default:
+				close(g)
+			}
+		}
+	})
 
-	// Advance clock past TTL + 65s (exceeding both 5s record deadline and 60s runtime deadline).
-	clock.Advance(125 * time.Second)
+	// Advance clock past TTL + 60s (exceeding both 5s record and 60s runtime deadlines).
+	clock.Advance(120 * time.Second)
 
 	reapCtx, cancelReap := context.WithCancel(ctx)
 	reapDone := make(chan error, 1)
 	go func() { reapDone <- s.Reap(reapCtx) }()
 
-	// Wait deterministically until Reap is blocked inside the hung Destroy of `first`.
-	<-hangHit
+	// Wait with bounded timeout for a hung sandbox to enter driver.Destroy.
+	waitSignal(t, anyHangHit, "hung sandbox entered driver.Destroy")
 
-	// Check `second` while `first` is hung: INV-3 requires `second` to be recorded 'destroying' within 5s
-	// and destroyed within 60s regardless of `first` hanging.
-	gotSecond, err := s.Get(ctx, owner, second.ID)
+	// 1. Responsive sandbox MUST be recorded destroying/expired (<= 5s) AND gone from runtime (<= 60s).
+	gotResp, err := s.Get(ctx, owner, responsiveID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	containers, err := driver.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respRuntimeAlive := false
+	for _, c := range containers {
+		if c.SandboxID == responsiveID {
+			respRuntimeAlive = true
+		}
+	}
 
+	// 2. All 3 hung sandboxes MUST be recorded 'destroying' (not starved behind the first hung one).
+	unrecordedHung := 0
+	for _, id := range hungIDs {
+		row, err := s.Get(ctx, owner, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.State == string(Running) {
+			unrecordedHung++
+		}
+	}
+
+	// 3. Server MUST report unhealthy while hung destroys are retrying.
+	hc, hasHealth := any(s).(healthChecker)
+	unhealthyWhileRetrying := hasHealth && !hc.Healthy()
+
+	// Release all hung destroys and verify recovery.
 	cancelReap()
-	close(hangGate)
-	<-reapDone
+	for i, g := range hangGates {
+		driver.setDestroyFault(cids[hungIDs[i]], faultNone, nil, nil)
+		close(g)
+	}
+	_ = waitErr(t, reapDone, "Reap after releasing hung destroys")
 
-	if gotSecond.State == string(Running) {
-		t.Fatalf("V2 (INV-3) VIOLATED: expired sandbox %s is still %q (destroy never recorded, runtime still alive) because %s hung in sequential Reap", second.ID, gotSecond.State, first.ID)
+	if gotResp.State == string(Running) || respRuntimeAlive {
+		t.Fatalf("V2 (INV-3) VIOLATED: responsive expired sandbox %s still state=%q runtimeAlive=%v while 3 hung sandboxes blocked Reap (unrecordedHung=%d, unhealthyWhileRetrying=%v)",
+			responsiveID, gotResp.State, respRuntimeAlive, unrecordedHung, unhealthyWhileRetrying)
+	}
+	if unrecordedHung > 0 {
+		t.Fatalf("V2 (INV-3) VIOLATED: %d of 3 hung sandboxes were never recorded 'destroying'", unrecordedHung)
+	}
+	if !unhealthyWhileRetrying {
+		t.Fatalf("V2 (INV-3) VIOLATED: service did not report unhealthy while 3 hung destroys were retrying (hasHealth=%v)", hasHealth)
+	}
+
+	// 4. After recovery, Reap finishes remaining hung destroys and health recovers.
+	if err := s.Reap(ctx); err != nil {
+		t.Fatalf("recovery Reap failed: %v", err)
+	}
+	if !hc.Healthy() {
+		t.Fatalf("V2 (INV-3) VIOLATED: service remained unhealthy after all hung destroys recovered")
 	}
 }
 
-// V3a (INV-3, Severity: Medium): Activity recorded between Reap's ListActiveSandboxes read
-// and Destroy's commit is ignored; active sandbox is falsely destroyed as "idle".
+// V3a (INV-3, Severity: Medium): Activity recorded between Reap's idle decision (ListActiveSandboxes
+// read + expiryReason) and Destroy's commit is ignored; active sandbox is falsely destroyed as "idle".
+// Uses a single sandbox and clock.onNow — zero reliance on sequential reaping.
 func TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity(t *testing.T) {
-	s, driver, owner, _, clock := auditFixture(t)
+	s, _, owner, _, clock := auditFixture(t)
 	ctx := context.Background()
-	ttlShort := int64(30)
-	ttlLong := int64(600)
+	ttl := int64(600)
 	idle := int64(30)
-	s1, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttlShort})
+	sbx, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl, IdleTimeoutSeconds: &idle})
 	if err != nil {
 		t.Fatal(err)
-	}
-	s2, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttlLong, IdleTimeoutSeconds: &idle})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Ensure s1 sorts before s2 in ListActiveSandboxes; if not, swap their roles by setting both idle/TTL.
-	if s2.ID < s1.ID {
-		// Create a third sandbox until we have one with ID > s1.ID.
-		for range 16 {
-			cand, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttlLong, IdleTimeoutSeconds: &idle})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cand.ID > s1.ID {
-				s2 = cand
-				break
-			}
-		}
-		if s2.ID <= s1.ID {
-			t.Fatal("could not generate sandbox with ID > s1.ID")
-		}
 	}
 
-	// Advance clock to t0 + 35s: s1 is TTL-expired, s2 is idle-expired at ListActiveSandboxes read time.
+	// Advance clock to t0 + 35s: ListActiveSandboxes reads last_activity_at=t0 (appears idle).
 	clock.Advance(35 * time.Second)
 
-	// When Reap destroys s1, record fresh activity on s2 BEFORE Reap reaches s2's Destroy!
+	// Hook Reap's s.clock.Now() call (between ListActiveSandboxes read and Destroy commit)
+	// to record fresh user activity on the SAME sandbox right before Destroy commits.
 	activityRecorded := false
-	driver.onDestroyPre = func(dctx context.Context, id string) {
-		if id == s1.ContainerID.String && !activityRecorded {
-			activityRecorded = true
-			if _, err := s.Activity(dctx, owner, s2.ID); err != nil {
-				t.Errorf("Activity on s2 failed: %v", err)
-			}
+	clock.mu.Lock()
+	clock.onNow = func(time.Time) {
+		clock.mu.Lock()
+		if activityRecorded {
+			clock.mu.Unlock()
+			return
+		}
+		activityRecorded = true
+		clock.onNow = nil
+		clock.mu.Unlock()
+		if _, err := s.Activity(ctx, owner, sbx.ID); err != nil {
+			t.Errorf("Activity on %s failed: %v", sbx.ID, err)
 		}
 	}
+	clock.mu.Unlock()
 
 	if err := s.Reap(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if !activityRecorded {
-		t.Fatal("test setup error: Activity hook never fired")
+		t.Fatal("test setup error: Reap clock.Now hook for concurrent Activity did not fire")
 	}
 
-	gotS2, err := s.Get(ctx, owner, s2.ID)
+	got, err := s.Get(ctx, owner, sbx.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotS2.State != string(Running) {
-		t.Fatalf("V3a (INV-3) VIOLATED: sandbox %s had activity recorded at %v before destroy committed, yet was destroyed with state=%q reason=%q", s2.ID, clock.Now(), gotS2.State, gotS2.EndReason.String)
+	if got.State != string(Running) {
+		t.Fatalf("V3a (INV-3) VIOLATED: sandbox %s had activity recorded at %v between idle decision and commit, yet was destroyed with state=%q reason=%q", sbx.ID, clock.Now(), got.State, got.EndReason.String)
 	}
 }
 
@@ -230,14 +293,14 @@ func TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec(t *testing.T) {
 		_, err := s.Exec(ctx, owner, row.ID, ExecRequest{Cmd: &cmd})
 		execDone <- err
 	}()
-	<-execStarted
+	waitSignal(t, execStarted, "user Exec entered driver.Exec")
 
 	// Advance clock past idle timeout (35s > 30s) while still well under TTL (600s) and exec timeout (120s).
 	clock.Advance(35 * time.Second)
 	_ = s.Reap(ctx)
 
 	close(execGate)
-	<-execDone
+	_ = waitErr(t, execDone, "user Exec completion")
 
 	got, err := s.Get(ctx, owner, row.ID)
 	if err != nil {
@@ -287,7 +350,7 @@ func TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline(t *testing.T) {
 		_, err := s.Create(ctx, owner, CreateRequest{Template: "base"})
 		createDone <- err
 	}()
-	<-hangHit
+	waitSignal(t, hangHit, "Create entered driver.Create")
 
 	// Advance clock past INV-4's 2-minute create deadline and fire any scheduled timers.
 	clock.Advance(3 * time.Minute)
@@ -307,9 +370,8 @@ func TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline(t *testing.T) {
 			t.Fatal("hung create unexpectedly succeeded")
 		}
 	default:
-		// Create is still blocked with zero timers scheduled!
 		close(hangGate)
-		<-createDone
+		_ = waitErr(t, createDone, "Create after releasing hangGate")
 		t.Fatalf("V4b (INV-4) VIOLATED: Create scheduled %d deadline timers and remained hung past 2-minute create deadline", timerCount)
 	}
 }
