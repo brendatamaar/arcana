@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -60,7 +59,7 @@ func (s *Service) FillPool(ctx context.Context) error {
 	for _, template := range s.cfg.Templates {
 		s.poolMu.Lock()
 		available := len(s.pool[template.Name])
-		total := 0
+		total := len(s.unrecordedDestroys())
 		for _, items := range s.pool {
 			total += len(items)
 		}
@@ -129,31 +128,34 @@ func (s *Service) drainPool(ctx context.Context) error {
 	members := s.pool
 	s.pool = make(map[string][]runtime.Instance)
 	s.poolMu.Unlock()
-	var result error
+	var attempts []*destroyAttempt
 	for _, items := range members {
 		for _, instance := range items {
-			result = errors.Join(result, s.driver.Destroy(ctx, instance.ID))
+			attempts = append(attempts, s.startInstanceDestroy(ctx, instance))
 		}
 	}
-	return result
+	return waitDestroys(ctx, attempts)
 }
 
 // makePoolRoom evicts an unused member before a cold reservation needs its slot.
-// Caller holds createGate, shared with the filler and all reservations.
+// Caller holds createGate, shared with the filler and all reservations. An evicted member never
+// returns to the pool: its destroy may still be running after a failure is reported.
 func (s *Service) makePoolRoom(ctx context.Context) error {
 	active, err := s.store.Queries.CountActiveSandboxes(ctx, "")
 	if err != nil {
 		return err
 	}
+	ending := s.unrecordedDestroys()
 	s.poolMu.Lock()
-	total := 0
+	total := len(ending)
 	for _, items := range s.pool {
 		total += len(items)
 	}
 	var evicted runtime.Instance
 	var evictedTemplate string
 	level := 0
-	if int(active)+total >= s.cfg.Limits.MaxSandboxes {
+	full := int(active)+total >= s.cfg.Limits.MaxSandboxes
+	if full {
 		for name, items := range s.pool {
 			if len(items) > 0 {
 				evicted = items[len(items)-1]
@@ -165,17 +167,18 @@ func (s *Service) makePoolRoom(ctx context.Context) error {
 		}
 	}
 	s.poolMu.Unlock()
-	if evicted.ID == "" {
+	if !full {
 		return nil
 	}
-	s.publishPool(evictedTemplate, level)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	err = s.driver.Destroy(cleanup, evicted.ID)
-	if err != nil {
-		s.poolMu.Lock()
-		s.pool[evictedTemplate] = append(s.pool[evictedTemplate], evicted)
-		s.poolMu.Unlock()
+	if evicted.ID != "" {
+		s.publishPool(evictedTemplate, level)
+		return s.startInstanceDestroy(ctx, evicted).wait(cleanup)
 	}
-	return err
+	// Nothing to evict, but an instance that is on its way out may free the slot.
+	for sandboxID, instance := range ending {
+		return s.retryInstanceDestroy(ctx, sandboxID, instance).wait(cleanup)
+	}
+	return nil
 }

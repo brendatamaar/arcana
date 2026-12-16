@@ -37,20 +37,24 @@ type LiveSources struct {
 	Sessions func(context.Context) (int64, error)
 	// EventSubscribers and ExecOutputSubscribers count open /v1/events and exec output streams.
 	EventSubscribers, ExecOutputSubscribers func() int
+	// Healthy is false while sandbox destroys keep failing.
+	Healthy func() bool
 }
 
-// SetLiveSources connects the dashboard gauges. Until it is called they report zero.
+// SetLiveSources connects the dashboard gauges. Until it is called they report zero, and healthy.
 func (m *Metrics) SetLiveSources(sources LiveSources) { m.live.Store(&sources) }
 
 type liveCollector struct {
 	m           *Metrics
 	sessions    *prometheus.Desc
 	subscribers *prometheus.Desc
+	healthy     *prometheus.Desc
 }
 
 func (c *liveCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.sessions
 	ch <- c.subscribers
+	ch <- c.healthy
 }
 
 func (c *liveCollector) Collect(ch chan<- prometheus.Metric) {
@@ -76,6 +80,11 @@ func (c *liveCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		ch <- prometheus.MustNewConstMetric(c.subscribers, prometheus.GaugeValue, count, stream)
 	}
+	healthy := 1.0
+	if sources.Healthy != nil && !sources.Healthy() {
+		healthy = 0
+	}
+	ch <- prometheus.MustNewConstMetric(c.healthy, prometheus.GaugeValue, healthy)
 }
 
 // New registers the PRD collectors and lazy snapshots from explicit sources.
@@ -139,6 +148,7 @@ func New(database *store.Store, cfg config.Config, pool func() map[string]int, s
 		m:           m,
 		sessions:    prometheus.NewDesc("arcana_ui_sessions_active", "Unexpired dashboard sessions of unrevoked keys.", nil, nil),
 		subscribers: prometheus.NewDesc("arcana_event_subscribers", "Live event and exec output subscriptions.", []string{"stream"}, nil),
+		healthy:     prometheus.NewDesc("arcana_healthy", "0 while sandbox destroys keep failing or hanging, otherwise 1.", nil, nil),
 	})
 	return m
 }

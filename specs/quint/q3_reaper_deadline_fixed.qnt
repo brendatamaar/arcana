@@ -39,13 +39,16 @@ module q3_reaper_deadline_fixed {
   var destroyRecordedAt: str -> int
   var runtimeExists: str -> bool
   var runtimeGoneAt: str -> int
-  // dockerBehavior: "fast" | "slow" | "hung" (hung may later recover to "fast")
+  // dockerBehavior: "fast" | "slow" | "hung" | "deaf" (hung and deaf may later recover to "fast").
+  // "hung" returns when its call is cancelled at the timeout; "deaf" ignores that and keeps its slot.
   var dockerBehavior: str -> str
   // At most one destroy in flight per sandbox: -1 = idle, >= 0 = tick started
   var inFlightAt: str -> int
   // Sandboxes currently experiencing failing/timed-out destroy retries
   var failingSet: Set[str]
   var healthy: bool
+  // Ghost: sandboxes whose Docker was ever unresponsive. INV-3 promises them retries, not 60 seconds.
+  var everStuck: Set[str]
   var falseIdleDestroyed: Set[str]
   var lastAction: str
   var lastParams: ActionParams
@@ -62,9 +65,9 @@ module q3_reaper_deadline_fixed {
     else ""
 
   action init = all {
-    nondet b1 = Set("fast", "slow", "hung").oneOf()
-    nondet b2 = Set("fast", "slow", "hung").oneOf()
-    nondet b3 = Set("fast", "slow", "hung").oneOf()
+    nondet b1 = Set("fast", "slow", "hung", "deaf").oneOf()
+    nondet b2 = Set("fast", "slow", "hung", "deaf").oneOf()
+    nondet b3 = Set("fast", "slow", "hung", "deaf").oneOf()
     all {
       clock' = 0,
       dbPhase' = S.mapBy(_ => "running"),
@@ -83,6 +86,7 @@ module q3_reaper_deadline_fixed {
       inFlightAt' = S.mapBy(_ => -1),
       failingSet' = Set(),
       healthy' = true,
+      everStuck' = Map("s1" -> b1, "s2" -> b2, "s3" -> b3).keys().filter(s => Map("s1" -> b1, "s2" -> b2, "s3" -> b3).get(s).in(Set("hung", "deaf"))),
       falseIdleDestroyed' = Set(),
       lastAction' = "init",
       lastParams' = { sbx: "", arg: "" },
@@ -109,6 +113,7 @@ module q3_reaper_deadline_fixed {
     dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "recordActivity",
@@ -135,6 +140,7 @@ module q3_reaper_deadline_fixed {
     dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "startUserWork",
@@ -161,6 +167,7 @@ module q3_reaper_deadline_fixed {
     dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "endUserWork",
@@ -188,6 +195,7 @@ module q3_reaper_deadline_fixed {
     dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "touchEndedWork",
@@ -214,6 +222,7 @@ module q3_reaper_deadline_fixed {
     dockerBehavior' = dockerBehavior,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "finishUserWork",
@@ -246,6 +255,7 @@ module q3_reaper_deadline_fixed {
       dockerBehavior' = dockerBehavior,
       inFlightAt' = inFlightAt,
       failingSet' = failingSet,
+      everStuck' = everStuck,
       healthy' = healthy,
       lastAction' = "reaperRecordDestroy",
       lastParams' = { sbx: s, arg: r },
@@ -272,6 +282,7 @@ module q3_reaper_deadline_fixed {
     runtimeGoneAt' = runtimeGoneAt,
     dockerBehavior' = dockerBehavior,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "destroyStart",
@@ -291,6 +302,7 @@ module q3_reaper_deadline_fixed {
       runtimeGoneAt' = if (runtimeGoneAt.get(s) == -1) runtimeGoneAt.set(s, clock) else runtimeGoneAt,
       dbPhase' = dbPhase.set(s, "expired"),
       failingSet' = nextFailing,
+      everStuck' = everStuck,
       healthy' = (nextFailing == Set()),
       clock' = clock,
       dbEndReason' = dbEndReason,
@@ -330,6 +342,7 @@ module q3_reaper_deadline_fixed {
     destroyRecordedAt' = destroyRecordedAt,
     dockerBehavior' = dockerBehavior,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "destroyReplyLost",
@@ -345,6 +358,7 @@ module q3_reaper_deadline_fixed {
       clock - inFlightAt.get(s) >= CALL_TIMEOUT,
       inFlightAt' = inFlightAt.set(s, -1),
       failingSet' = nextFailing,
+      everStuck' = everStuck,
       healthy' = false,
       clock' = clock,
       dbPhase' = dbPhase,
@@ -366,9 +380,39 @@ module q3_reaper_deadline_fixed {
     }
   }
 
+  // A deaf call passes its timeout: health turns false, but the slot is not released, so no second
+  // call can start for this sandbox until the first returns (dockerRecover, then destroyFinishOk).
+  action destroyLate(s: str): bool = all {
+    inFlightAt.get(s) != -1,
+    dockerBehavior.get(s) == "deaf",
+    not(failingSet.contains(s)),
+    clock - inFlightAt.get(s) >= CALL_TIMEOUT,
+    failingSet' = failingSet.union(Set(s)),
+    everStuck' = everStuck,
+    healthy' = false,
+    inFlightAt' = inFlightAt,
+    clock' = clock,
+    dbPhase' = dbPhase,
+    dbEndReason' = dbEndReason,
+    expiresAt' = expiresAt,
+    lastActivity' = lastActivity,
+    idleSec' = idleSec,
+    activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    endTouched' = endTouched,
+    expiredAt' = expiredAt,
+    destroyRecordedAt' = destroyRecordedAt,
+    runtimeExists' = runtimeExists,
+    runtimeGoneAt' = runtimeGoneAt,
+    dockerBehavior' = dockerBehavior,
+    falseIdleDestroyed' = falseIdleDestroyed,
+    lastAction' = "destroyLate",
+    lastParams' = { sbx: s, arg: "late" },
+  }
+
   // A previously hung Docker daemon recovers to fast so retries can succeed and restore healthy=true.
   action dockerRecover(s: str): bool = all {
-    dockerBehavior.get(s) == "hung",
+    dockerBehavior.get(s).in(Set("hung", "deaf")),
     failingSet.contains(s),
     dockerBehavior' = dockerBehavior.set(s, "fast"),
     clock' = clock,
@@ -386,6 +430,7 @@ module q3_reaper_deadline_fixed {
     runtimeGoneAt' = runtimeGoneAt,
     inFlightAt' = inFlightAt,
     failingSet' = failingSet,
+    everStuck' = everStuck,
     healthy' = healthy,
     falseIdleDestroyed' = falseIdleDestroyed,
     lastAction' = "dockerRecover",
@@ -400,18 +445,20 @@ module q3_reaper_deadline_fixed {
     idle: str -> int,
     uw: str -> bool,
     beh: str -> str,
-    fl: str -> int
+    fl: str -> int,
+    failing: Set[str]
   ): bool =
     S.exists(s => phase.get(s) == "running" and isExpiredAt(clk, exp.get(s), act.get(s), idle.get(s), uw.get(s))) or
     S.exists(s => phase.get(s) == "destroying" and fl.get(s) == -1) or
     S.exists(s => fl.get(s) != -1 and (beh.get(s) == "fast" or (beh.get(s) == "slow" and clk - fl.get(s) >= SLOW_DURATION))) or
-    S.exists(s => fl.get(s) != -1 and beh.get(s) == "hung" and clk - fl.get(s) >= CALL_TIMEOUT)
+    S.exists(s => fl.get(s) != -1 and beh.get(s) == "hung" and clk - fl.get(s) >= CALL_TIMEOUT) or
+    S.exists(s => fl.get(s) != -1 and beh.get(s) == "deaf" and not(failing.contains(s)) and clk - fl.get(s) >= CALL_TIMEOUT)
 
   action tick: bool = {
     val nextClk = clock + 1
     all {
       clock < MAX_CLOCK,
-      not(dueActionWaiting(clock, dbPhase, expiresAt, lastActivity, idleSec, activeUserWork, dockerBehavior, inFlightAt)),
+      not(dueActionWaiting(clock, dbPhase, expiresAt, lastActivity, idleSec, activeUserWork, dockerBehavior, inFlightAt, failingSet)),
       clock' = nextClk,
       expiredAt' = S.mapBy(s =>
         if (expiredAt.get(s) != -1) expiredAt.get(s)
@@ -432,6 +479,7 @@ module q3_reaper_deadline_fixed {
       dockerBehavior' = dockerBehavior,
       inFlightAt' = inFlightAt,
       failingSet' = failingSet,
+      everStuck' = everStuck,
       healthy' = healthy,
       falseIdleDestroyed' = falseIdleDestroyed,
       lastAction' = "tick",
@@ -452,6 +500,7 @@ module q3_reaper_deadline_fixed {
       destroyFinishOk(s),
       destroyReplyLost(s),
       destroyTimeout(s),
+      destroyLate(s),
       dockerRecover(s),
     },
     tick,
@@ -467,7 +516,7 @@ module q3_reaper_deadline_fixed {
 
   val inv3_runtime_gone_on_time =
     S.forall(s =>
-      (expiredAt.get(s) != -1 and dockerBehavior.get(s) != "hung") implies (
+      (expiredAt.get(s) != -1 and not(everStuck.contains(s))) implies (
         (runtimeGoneAt.get(s) != -1 and runtimeGoneAt.get(s) - expiredAt.get(s) <= RUNTIME_DEADLINE)
         or (clock - expiredAt.get(s) <= RUNTIME_DEADLINE)
       )
@@ -480,6 +529,10 @@ module q3_reaper_deadline_fixed {
   val witness_work_closing = not(S.exists(s => activeUserWork.get(s) and endTouched.get(s) and clock > lastActivity.get(s)))
 
   val inv3_health_matches_failing = healthy == (failingSet == Set())
+
+  // Reachable: a call that ignored its cancellation still holds its slot long after the timeout.
+  val witness_deaf_holds_slot =
+    not(S.exists(s => dockerBehavior.get(s) == "deaf" and inFlightAt.get(s) != -1 and clock - inFlightAt.get(s) > 2 * CALL_TIMEOUT))
 
   val witness_health_recovers =
     clock > CALL_TIMEOUT and healthy and S.exists(s => runtimeGoneAt.get(s) != -1)

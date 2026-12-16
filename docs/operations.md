@@ -50,7 +50,10 @@ Prometheus metrics are served on `server.metrics_listen` (default
 unauthenticated, so keep it on loopback or a private network. Series are
 prefixed `arcana_`: API request counts and latency, sandbox create latency and
 destroy counts, exec counts and duration, egress decisions and reconcile
-orphans. A Prometheus and Grafana stack with a provisioned dashboard is in
+orphans. `arcana_healthy` is 0 while sandbox destroys keep failing or hanging,
+which usually means Docker is stuck, and returns to 1 once they succeed: alert
+on it, but do not restart Arcana for it, because that does not repair Docker.
+`GET /v1/health` is only a liveness check and stays 200. A Prometheus and Grafana stack with a provisioned dashboard is in
 [`deploy/compose`](https://github.com/brendatamaar/arcana/blob/main/deploy/compose/README.md).
 
 ## Audit log

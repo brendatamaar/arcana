@@ -121,7 +121,7 @@ func TestMetrics_LiveDashboardGaugesFollowTheirSources(t *testing.T) {
 		return response.Body.String()
 	}
 	body := scrape()
-	for _, want := range []string{"arcana_ui_sessions_active 0", `arcana_event_subscribers{stream="events"} 0`, `arcana_event_subscribers{stream="exec_output"} 0`} {
+	for _, want := range []string{"arcana_ui_sessions_active 0", `arcana_event_subscribers{stream="events"} 0`, `arcana_event_subscribers{stream="exec_output"} 0`, "arcana_healthy 1"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("before connecting sources, %q missing:\n%s", want, body)
 		}
@@ -130,9 +130,10 @@ func TestMetrics_LiveDashboardGaugesFollowTheirSources(t *testing.T) {
 		Sessions:              func(context.Context) (int64, error) { return 4, nil },
 		EventSubscribers:      func() int { return 2 },
 		ExecOutputSubscribers: func() int { return 7 },
+		Healthy:               func() bool { return false },
 	})
 	body = scrape()
-	for _, want := range []string{"arcana_ui_sessions_active 4", `arcana_event_subscribers{stream="events"} 2`, `arcana_event_subscribers{stream="exec_output"} 7`} {
+	for _, want := range []string{"arcana_ui_sessions_active 4", `arcana_event_subscribers{stream="events"} 2`, `arcana_event_subscribers{stream="exec_output"} 7`, "arcana_healthy 0"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("%q missing:\n%s", want, body)
 		}
