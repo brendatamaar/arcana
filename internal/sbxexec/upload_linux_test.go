@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -204,6 +205,29 @@ func TestPut_TerminationLeavesTheOldOrTheNewFile(t *testing.T) {
 		complete := round%2 == 1 && len(data) == 100_000
 		if string(data) != "old" && !complete || entries(t, root) != "target " {
 			t.Fatalf("round %d: %d bytes, directory %s", round, len(data), entries(t, root))
+		}
+	}
+}
+
+// An image's tar may exit with success before it has read everything. What it left still counts.
+func TestExtractUpload_ChecksWhatTarDidNotRead(t *testing.T) {
+	content := make([]byte, 4<<20) // more than a pipe holds
+	var complete bytes.Buffer
+	frames := protocol.FrameWriter{Writer: &complete}
+	if _, err := frames.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	cut := bytes.Clone(complete.Bytes())
+	if err := frames.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		input []byte
+		want  error
+	}{{complete.Bytes(), nil}, {cut, protocol.ErrFrames}} {
+		size, err := extractUpload(exec.Command("true"), &protocol.FrameReader{Reader: bytes.NewReader(test.input), Limit: 8 << 20})
+		if !errors.Is(err, test.want) || err == nil && size != int64(len(content)) {
+			t.Fatal(size, err)
 		}
 	}
 }

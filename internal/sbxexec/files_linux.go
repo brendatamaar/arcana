@@ -183,6 +183,10 @@ func putSandboxFile(filename string, limit int64, stdin io.Reader) (int64, error
 // stay, but the result is a failure unless the upload was complete, whatever tar says.
 func unpackSandboxArchive(directory string, limit int64, stdin io.Reader) (int64, error) {
 	tar := exec.Command("/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", directory) // #nosec G204 -- fixed options, validated sandbox path
+	return extractUpload(tar, &protocol.FrameReader{Reader: stdin, Limit: limit})
+}
+
+func extractUpload(tar *exec.Cmd, upload *protocol.FrameReader) (int64, error) {
 	tar.Stdout, tar.Stderr = os.Stderr, os.Stderr
 	input, err := tar.StdinPipe()
 	if err != nil {
@@ -191,7 +195,6 @@ func unpackSandboxArchive(directory string, limit int64, stdin io.Reader) (int64
 	if err = tar.Start(); err != nil {
 		return 0, errors.New("tar could not start")
 	}
-	upload := &protocol.FrameReader{Reader: stdin, Limit: limit}
 	_, copyErr := io.Copy(input, upload)
 	_ = input.Close()
 	tarErr := tar.Wait()
