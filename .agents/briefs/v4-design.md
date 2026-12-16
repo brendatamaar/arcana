@@ -24,7 +24,7 @@ Markers:
 | Question | Answer | Section |
 |---|---|---|
 | Can four stuck deletes block the sweep? | No. The earlier draft had this flaw: a call that ignored cancellation kept one of four places for good. | §3.6, test T14 |
-| Should `Reconcile` use the V2 destroy path? | Yes, for every driver. | §5.3, tests R1 to R7 |
+| Should `Reconcile` use the V2 destroy path? | Yes, for every driver. | §5.3, tests R1 to R7, S1 to S3 and P1 to P4 |
 | What happens to a create that cannot be stopped? | The caller gets an error and the row fails at 2 minutes. The create keeps owning its resources and its capacity until the call returns. Nothing is deleted before that, and Arcana reports itself unhealthy after 30 more seconds. | §1.3, §1.4, test T3 |
 | What happens when an old database backup is restored? | Sandboxes created after the backup have no row and are deleted at the next start. This cannot be prevented, only documented. | §5.5 |
 | The data folder lock | `flock` on `data_dir/serve.lock`, taken before the database is opened. CLI commands do not take it. | §5.4, test T17 |
@@ -357,10 +357,12 @@ A 404 at any step counts as already gone. `removeProxy` returns an error today i
 2. If one exists, keep the network, stop for this sandbox and try again later.
 3. If the list fails, do the same. An error never leads to a delete.
 
+The same check also runs before the proxy is removed, so a list error or a container that is already there leaves the proxy alone too.
+
 | Used in | What "later" means |
 |---|---|
-| `Destroy` | It returns an error, and V2 retries at the next reaper pass. `Destroy` starts with the container, so a late one is removed first and the network after it. |
-| Startup cleanup (`PruneOrphans`) | The next start. Here the check also runs before the proxy is removed. |
+| `Destroy` | It returns an error, and V2 retries at the next reaper pass. `Destroy` starts with the container, so a late one is removed first and the network after it. Sandboxes without a network are not checked. |
+| Startup cleanup (`PruneOrphans`) | The next start |
 | `Reclaim` (PR C) | The next pass. The sandbox counts as not finished, so health turns false only after the normal 4 minutes. |
 
 **Not used in the cleanup inside a failed create.** The only container that can exist for that ID belongs to the create that just failed. It was never started and nobody will use it. If the check kept the network because of it, nothing would retry before PR C, and the network would hold its subnet until the next start. The owner of the ID is the create itself, so it may remove everything it made.
@@ -501,8 +503,8 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 | 1 | `driver.List`, limited to 15 s | Startup fails with a clear error. Without the list Arcana cannot know which sandboxes are alive. |
 | 2 | Decide per row, as today (`reconcileDecision`), **in memory only** | A database error stops startup, as today |
 | 3 | Docker only: restart the egress proxy of each sandbox that step 2 keeps. Rule below. | Rule below |
-| 4 | **Write the decisions**, then close unfinished exec records. Interrupted or missing `running` rows, and sandboxes that lost their proxy: `destroying`, reason `lost`. `creating` rows: `failed`, reason `lost`; what they left is then an orphan. `destroying` rows: unchanged. | A database error stops startup, as today |
-| 5 | Start a V2 destroy for every `destroying` row (`startRowDestroy`) and every orphan container (`startInstanceDestroy`) | Never blocks |
+| 4 | **Write the decisions**, then close unfinished exec records. Interrupted or missing `running` rows, and sandboxes that lost their proxy: `destroying`, reason `lost`. `creating` rows: `failed`, reason `lost`; what they left is then an orphan. `destroying` rows stay as they are, but their open exec records are closed too: an earlier start may have crashed between the two writes. `creating` rows: the exec records first, because nothing looks at a `failed` row again. | A database error stops startup, as today |
+| 5 | Start a V2 destroy for every `destroying` row (`startRowDestroy`) and every orphan container (`startInstanceDestroy`). What V2's limit refuses is started again when earlier ones end, until step 6 is over. | Never blocks |
 | 6 | Wait for all of them together, at most 20 s | **Startup continues.** Unfinished ones are cancelled now; the reaper retries them and reports unhealthy. |
 | 7 | `PruneOrphans`: volumes, networks and proxies without an owner | Docker: at most 20 s in total, then startup continues. containerd: at most 60 s; an error stops startup, as today. |
 
@@ -511,7 +513,8 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 1. If no kept sandbox has an allowlist network, the step does nothing.
 2. Before any proxy is removed, check that the proxy image exists in Docker. If it is missing or the check fails, startup fails with a clear error. No sandbox, proxy or row has been changed.
 3. Restart the proxies, at most four at once and 20 s each. Try each failed one once more.
-4. Decide only when **all** results are known (`proxyDecision`, a pure function):
+4. If startup itself was cancelled meanwhile, for example by a signal, stop here and end nothing.
+5. Decide only when **all** results are known (`proxyDecision`, a pure function):
 
 | Result | What happens |
 |---|---|
@@ -519,7 +522,7 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 | Some failed | Only those sandboxes end, reason `lost` |
 | All failed, also when there is only one | Startup fails. No row is written and no sandbox ends. The error names the sandboxes. Their proxies are gone, so they have no network until a later start succeeds; every workspace still exists. |
 
-**`busy` (step 7).** A sandbox whose destroy had **not succeeded** by the end of step 6 is busy: still running, failed, or not started because V2's limit was reached. `PruneOrphans(ctx, keep, busy)` skips its network, proxy and files completely in both drivers. It is not put into `keep`: for containerd, `keep` restarts the proxy (`containerd/network.go:304`). Its own destroy removes the rest.
+**`busy` (step 7).** A sandbox whose destroy had **not succeeded** by the end of step 6 is busy: still running, failed, or not started because V2's limit was reached. `PruneOrphans(ctx, keep, busy)` skips its network, proxy and files completely in both drivers. It is not put into `keep`: for containerd, `keep` restarts the proxy (`containerd/network.go:305`). Its own destroy removes the rest.
 
 **Docker's `PruneOrphans` until PR C.** It keeps its deletes, with three changes. It no longer restarts proxies (step 3 does). One resource that cannot be deleted is logged and skipped, and does not stop the others or startup. The whole call takes at most 20 s: up to four sandboxes at once, 10 s each, so one that hangs does not use up the time of the others. What it skips stays until the **next start**, because there is no sweep yet. **PR C replaces these deletes with one sweep pass**, and the running sweep then retries what is left.
 
@@ -659,7 +662,7 @@ INV-4 split into its parts:
 | T5 | A sandbox whose commit succeeded but reported an error is destroyed; a failed write leaves the row `creating` | c, f |
 | T17 | A second server starts | f |
 | R1, R2, R4, S1, S2, S3 | One hung or failing call stops startup | e |
-| P1 to P4 | A failing proxy stops startup after old proxies were already removed, and there is no second try | e, f |
+| P1 to P4 | A failing proxy stops startup after old proxies were already removed, and there is no second try. P2 fails on main only because the error does not name the sandboxes | e, f |
 | N1, N2, N4 | Docker deletes the network of a stopped or created container | f |
 | D5, D6 | Nothing removes a container that appears after a failed create | d |
 | D7 | The mount has no labels | d |
@@ -721,7 +724,7 @@ The mutation column names the change each test must catch. All mutations are mad
 | R4 | `driver.List` hangs: startup fails within 15 s with a clear error | Remove the limit |
 | R5 | containerd: a sandbox whose destroy hangs at startup gets no new proxy and loses no file or network before the destroy ends. The same if the destroy failed at once or could not start. Cases: its container still exists, and its container is already gone | Put it into `keep`, leave it out of both sets, or count only running destroys as `busy` |
 | R7 | Startup fails after `Reconcile` left a destroy running: the attempt is cancelled and has ended before the driver and database close | Remove the `defer` |
-| R6 | Replaced by P1 to P4 | |
+| R6 | Replaced by P1 to P4 | None |
 | P1 | The proxy image is missing: startup fails with a clear error; every sandbox, proxy, row and workspace is unchanged | Check the image after the first removal, or not at all |
 | P2 | Every proxy fails, with three sandboxes and with one: startup fails, the error names them, no row changed, every workspace exists | End the failed ones without looking at the total |
 | P3 | One of three fails twice: only that one ends, reason `lost`; the others keep running with a proxy | Fail startup on any error, or write the row before all results are known |
@@ -818,7 +821,7 @@ A new safety property, `unowned_is_permanent`, states §2.2 directly: an ID with
 
 **PRD text in PR A.** It must match what PR A does: only *destroys* continue in the background. Volumes, networks and proxies that could not be removed wait for the next start until PR C.
 
-- **FR-LC-8:** "Interrupted creates, missing or stopped containers and sandboxes with unfinished exec records fail closed with reason `lost`. Startup waits at most 20 seconds for their cleanup; destroys that take longer continue in the background. Other leftovers that cannot be removed are logged and tried again at the next start."
+- **FR-LC-8:** the first paragraph stays: startup still lists and removes everything labelled `arcana.managed=true` without an owner, pool members included. In the second, the part about reason `lost` becomes: "Interrupted creates, missing or stopped containers and sandboxes with unfinished exec records fail closed with reason `lost`. Startup waits at most 20 seconds for their cleanup; destroys that take longer continue in the background. Other leftovers that cannot be removed are logged and tried again at the next start."
 - **NFR-REL-1:** "After a restart Arcana removes orphaned containers, volumes and networks (FR-LC-8). Startup waits at most 20 seconds for destroys, and the rest continues in the background. Other leftovers that cannot be removed are logged and tried again at the next start."
 
 PR C changes the last sentence of both: the running sweep retries them.
@@ -858,12 +861,12 @@ Each PR leaves main correct on its own.
 | PR | Contents | Tests |
 |---|---|---|
 | **A** | `serve.lock`, `doctor.lock`, `Reconcile` on the V2 path, proxy rule, `busy`, network check in `Destroy` and startup cleanup, Helm startup probe | T17, T20 (only the lock), R1 to R5, R7, P1 to P4, N1 to N5, S1 to S3, L1, L2, H1 |
-| **B** | Claims, `settle`, create deadline | T1 to T6, V4b, without their sweep parts |
+| **B** | Claims, `settle`, create deadline, health for a create that does not stop, and a small capability that opts a driver in to the deadline (Docker and `faultDriver`). `Sweeper` replaces that capability in PR C | T1 to T6, V4b, without their sweep parts |
 | **C** | Shared delete function, `Sweeper`, sweep loop, health, volume labels on the mount, Quint model | T7 to T16, T18, T19, the sweep parts of T3, T5 and T20, V4a, V4 Docker, D1 to D8, I1 to I6 |
 
 What is still missing in between:
 
-- **After PR A:** `serve` holds `doctor.lock`, but nothing uses it for a delete yet. A volume, network or proxy that startup could not remove stays until the next start. A container that appears late while the server runs stays until the next start, as today.
+- **After PR A:** `serve` creates `doctor.lock` and keeps the file open, without locking it. Nothing uses it for a delete yet. A volume, network or proxy that startup could not remove stays until the next start. A container that appears late while the server runs stays until the next start, as today.
 - **After PR B:** a create cancelled at its deadline can still leave a late container until the next start, as today. Its row is `failed`, so nobody uses it, but it holds memory and is **not** counted as capacity once the driver call has returned. PR C fixes this.
 - **INV-4 stays "not met"** until the last commit of PR C.
 
