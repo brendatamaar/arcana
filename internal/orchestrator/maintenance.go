@@ -62,11 +62,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	keep := make(map[string]bool)
 	err = s.eachActive(ctx, func(row db.Sandbox) error {
 		instance, present := byID[row.ID]
-		unfinished, err := s.store.Queries.HasUnfinishedExec(ctx, row.ID)
+		interrupted, err := s.store.Queries.HasInterruptedWork(ctx, row.ID)
 		if err != nil {
 			return err
 		}
-		action := reconcileDecision(Phase(row.State), present && !instance.Stopped, unfinished)
+		action := reconcileDecision(Phase(row.State), present && !instance.Stopped, interrupted)
 		if action == keepInstance {
 			keep[row.ID] = true
 			return nil
@@ -121,15 +121,24 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// Reap checks absolute TTL before idle expiry.
+// Reap checks absolute TTL before idle expiry. The row it reads may be stale, so an idle expiry is
+// decided again by the statement that records it.
 func (s *Service) Reap(ctx context.Context) error {
 	return s.eachActive(ctx, func(row db.Sandbox) error {
-		reason := expiryReason(s.clock.Now(), expirySnapshot{Phase(row.State), row.ExpiresAt, row.LastActivityAt, row.IdleTimeoutSeconds})
+		now := s.clock.Now()
+		reason := expiryReason(now, expirySnapshot{Phase(row.State), row.ExpiresAt, row.LastActivityAt, row.IdleTimeoutSeconds})
 		if row.State == string(Destroying) {
 			reason = row.EndReason.String
 		}
 		if reason == "" {
 			return nil
+		}
+		if row.State == string(Running) && reason == "idle" {
+			if _, err := s.expireIdle(ctx, row, now); errors.Is(err, ErrNotRunning) {
+				return nil
+			} else if err != nil {
+				return err
+			}
 		}
 		err := s.Destroy(ctx, auth.Principal{Admin: true}, row.ID, reason)
 		if errors.Is(err, ErrNotRunning) {

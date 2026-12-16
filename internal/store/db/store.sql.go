@@ -100,11 +100,11 @@ func (q *Queries) CountSnapshots(ctx context.Context, owner interface{}) (int64,
 }
 
 const createExec = `-- name: CreateExec :one
-INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal)
-SELECT ?1, sandboxes.id, ?2, ?3, ?4, ?5, ?6, ?7
+INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal,kind)
+SELECT ?1, sandboxes.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8
 FROM sandboxes
-WHERE sandboxes.id = ?8 AND sandboxes.state = 'running'
-RETURNING id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal
+WHERE sandboxes.id = ?9 AND sandboxes.state = 'running'
+RETURNING id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal, kind
 `
 
 type CreateExecParams struct {
@@ -115,6 +115,7 @@ type CreateExecParams struct {
 	Tty       int64
 	StartedAt time.Time
 	Internal  int64
+	Kind      string
 	SandboxID string
 }
 
@@ -127,6 +128,7 @@ func (q *Queries) CreateExec(ctx context.Context, arg CreateExecParams) (Exec, e
 		arg.Tty,
 		arg.StartedAt,
 		arg.Internal,
+		arg.Kind,
 		arg.SandboxID,
 	)
 	var i Exec
@@ -146,6 +148,7 @@ func (q *Queries) CreateExec(ctx context.Context, arg CreateExecParams) (Exec, e
 		&i.StdoutBytes,
 		&i.StderrBytes,
 		&i.Internal,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -395,6 +398,29 @@ func (q *Queries) DeleteSnapshot(ctx context.Context, id string) (int64, error) 
 	return result.RowsAffected()
 }
 
+const expireIdleSandbox = `-- name: ExpireIdleSandbox :execrows
+UPDATE sandboxes SET state = 'destroying', end_reason = 'idle'
+WHERE sandboxes.id = ?1 AND sandboxes.state = 'running' AND sandboxes.idle_timeout_seconds > 0 AND sandboxes.last_activity_at <= ?2
+AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog')
+AND (sandboxes.source <> 'snapshot' OR EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind = 'file'))
+`
+
+type ExpireIdleSandboxParams struct {
+	ID        string
+	IdleSince time.Time
+}
+
+// One statement decides and records idle expiry, so activity or work that starts first always wins.
+// Any unfinished exec other than a watchdog scan is work in progress, and so is a restore that is
+// still checking its archive: a snapshot sandbox whose first file transfer has not been recorded yet.
+func (q *Queries) ExpireIdleSandbox(ctx context.Context, arg ExpireIdleSandboxParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, expireIdleSandbox, arg.ID, arg.IdleSince)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const failUnfinishedExecs = `-- name: FailUnfinishedExecs :exec
 UPDATE execs SET ended_at = ?, cancelled = 1 WHERE sandbox_id = ? AND ended_at IS NULL
 `
@@ -442,7 +468,7 @@ func (q *Queries) FinishExec(ctx context.Context, arg FinishExecParams) (int64, 
 }
 
 const getExec = `-- name: GetExec :one
-SELECT id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal FROM execs WHERE id = ?
+SELECT id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal, kind FROM execs WHERE id = ?
 `
 
 func (q *Queries) GetExec(ctx context.Context, id string) (Exec, error) {
@@ -464,6 +490,7 @@ func (q *Queries) GetExec(ctx context.Context, id string) (Exec, error) {
 		&i.StdoutBytes,
 		&i.StderrBytes,
 		&i.Internal,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -602,12 +629,16 @@ func (q *Queries) GetSnapshot(ctx context.Context, id string) (Snapshot, error) 
 	return i, err
 }
 
-const hasUnfinishedExec = `-- name: HasUnfinishedExec :one
-SELECT EXISTS(SELECT 1 FROM execs WHERE sandbox_id = ? AND ended_at IS NULL)
+const hasInterruptedWork = `-- name: HasInterruptedWork :one
+SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = ?1 AND execs.ended_at IS NULL
+UNION ALL SELECT 1 FROM sandboxes WHERE sandboxes.id = ?1 AND sandboxes.source = 'snapshot'
+ AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog'))
 `
 
-func (q *Queries) HasUnfinishedExec(ctx context.Context, sandboxID string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasUnfinishedExec, sandboxID)
+// For startup only. Besides an unfinished exec, a snapshot sandbox with no recorded work was cut off
+// before its restore began. Rows older than migration 00006 record that transfer as kind 'user'.
+func (q *Queries) HasInterruptedWork(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasInterruptedWork, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -664,7 +695,7 @@ func (q *Queries) ListActiveSandboxes(ctx context.Context, id string) ([]Sandbox
 }
 
 const listExecs = `-- name: ListExecs :many
-SELECT id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal FROM execs WHERE sandbox_id = ? AND id > ? ORDER BY id LIMIT MIN(MAX(CAST(?3 AS INTEGER), 1), 1000)
+SELECT id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal, kind FROM execs WHERE sandbox_id = ? AND id > ? ORDER BY id LIMIT MIN(MAX(CAST(?3 AS INTEGER), 1), 1000)
 `
 
 type ListExecsParams struct {
@@ -698,6 +729,7 @@ func (q *Queries) ListExecs(ctx context.Context, arg ListExecsParams) ([]Exec, e
 			&i.StdoutBytes,
 			&i.StderrBytes,
 			&i.Internal,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -713,7 +745,7 @@ func (q *Queries) ListExecs(ctx context.Context, arg ListExecsParams) ([]Exec, e
 }
 
 const listExecsNewestFirst = `-- name: ListExecsNewestFirst :many
-SELECT x.id, x.sandbox_id, x.command, x.is_shell, x.cwd, x.tty, x.started_at, x.ended_at, x.exit_code, x.timed_out, x.cancelled, x.truncated, x.stdout_bytes, x.stderr_bytes, x.internal FROM execs x WHERE x.sandbox_id = ?1 AND x.internal = 0
+SELECT x.id, x.sandbox_id, x.command, x.is_shell, x.cwd, x.tty, x.started_at, x.ended_at, x.exit_code, x.timed_out, x.cancelled, x.truncated, x.stdout_bytes, x.stderr_bytes, x.internal, x.kind FROM execs x WHERE x.sandbox_id = ?1 AND x.internal = 0
 AND (?2 = '' OR (x.started_at, x.id) < (SELECT e.started_at, e.id FROM execs e WHERE e.id = ?2))
 ORDER BY x.started_at DESC, x.id DESC LIMIT MIN(MAX(CAST(?3 AS INTEGER), 1), 1000)
 `
@@ -749,6 +781,7 @@ func (q *Queries) ListExecsNewestFirst(ctx context.Context, arg ListExecsNewestF
 			&i.StdoutBytes,
 			&i.StderrBytes,
 			&i.Internal,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}

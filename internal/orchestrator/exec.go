@@ -33,6 +33,27 @@ type jobResult struct {
 	err    error
 }
 
+// execKind says whose work an exec row is. Unfinished user and file work keeps a sandbox from idling
+// out; a watchdog scan does not (INV-3).
+type execKind string
+
+const (
+	userExec     execKind = "user"
+	fileTransfer execKind = "file"
+	watchdogExec execKind = "watchdog"
+)
+
+func kindOf(plan execPlan, files *fileIO) execKind {
+	switch {
+	case plan.maintenance:
+		return watchdogExec
+	case files != nil:
+		return fileTransfer
+	default:
+		return userExec
+	}
+}
+
 func (s *Service) reserveExec(id string) (func(), error) {
 	s.execMu.Lock()
 	defer s.execMu.Unlock()
@@ -87,11 +108,12 @@ func (s *Service) executePlan(ctx context.Context, p auth.Principal, id string, 
 		tty = 1
 	}
 	// Scans and file transfers are recorded but flagged, so the exec history lists only commands someone ran.
+	kind := kindOf(plan, files)
 	internal := int64(0)
-	if files != nil || plan.maintenance {
+	if kind != userExec {
 		internal = 1
 	}
-	if _, err = s.store.Queries.CreateExec(ctx, db.CreateExecParams{ID: execID, SandboxID: id, Command: plan.command, IsShell: shell, Cwd: sql.NullString{String: plan.cwd, Valid: true}, Tty: tty, StartedAt: started, Internal: internal}); err != nil {
+	if _, err = s.store.Queries.CreateExec(ctx, db.CreateExecParams{ID: execID, SandboxID: id, Command: plan.command, IsShell: shell, Cwd: sql.NullString{String: plan.cwd, Valid: true}, Tty: tty, StartedAt: started, Internal: internal, Kind: string(kind)}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ExecResult{}, ErrNotRunning
 		}
@@ -224,7 +246,8 @@ func (s *Service) finishExec(ctx context.Context, row db.Sandbox, id string, sta
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	_, err := s.store.Queries.FinishExec(recordCtx, db.FinishExecParams{ID: id, EndedAt: sql.NullTime{Time: ended, Valid: true}, ExitCode: sql.NullInt64{Int64: int64(result.ExitCode), Valid: outcome.status != nil}, TimedOut: flag(result.TimedOut), Cancelled: flag(result.Cancelled), Truncated: flag(result.Truncated), StdoutBytes: sql.NullInt64{Int64: outBytes, Valid: true}, StderrBytes: sql.NullInt64{Int64: errBytes, Valid: true}})
+	// Activity is recorded before the row closes. The other order leaves a moment with neither
+	// unfinished work nor recent activity, in which the reaper would take the sandbox for idle.
 	activity := ended
 	if activity.After(row.ExpiresAt) {
 		activity = row.ExpiresAt
@@ -233,6 +256,7 @@ func (s *Service) finishExec(ctx context.Context, row db.Sandbox, id string, sta
 	if !maintenance {
 		_, activityErr = s.store.Queries.TouchSandbox(recordCtx, db.TouchSandboxParams{ID: row.ID, LastActivityAt: activity})
 	}
+	_, err := s.store.Queries.FinishExec(recordCtx, db.FinishExecParams{ID: id, EndedAt: sql.NullTime{Time: ended, Valid: true}, ExitCode: sql.NullInt64{Int64: int64(result.ExitCode), Valid: outcome.status != nil}, TimedOut: flag(result.TimedOut), Cancelled: flag(result.Cancelled), Truncated: flag(result.Truncated), StdoutBytes: sql.NullInt64{Int64: outBytes, Valid: true}, StderrBytes: sql.NullInt64{Int64: errBytes, Valid: true}})
 	kind := "ok"
 	if result.ExitCode != 0 {
 		kind = "nonzero"

@@ -235,6 +235,21 @@ func (s *Service) reserve(ctx context.Context, p auth.Principal, id string, plan
 }
 
 func (s *Service) transition(ctx context.Context, row db.Sandbox, event Event, reason, instance string) (db.Sandbox, error) {
+	return s.transitionWith(ctx, row, event, reason, instance, nil)
+}
+
+// expireIdle records an idle destroy only if the sandbox is still idle when the write happens:
+// ErrNotRunning means it had activity or unfinished work after the caller read the row.
+func (s *Service) expireIdle(ctx context.Context, row db.Sandbox, now time.Time) (db.Sandbox, error) {
+	since := now.Add(-time.Duration(row.IdleTimeoutSeconds) * time.Second)
+	return s.transitionWith(ctx, row, DestroyRequested, "idle", "", func(q *db.Queries) (int64, error) {
+		return q.ExpireIdleSandbox(ctx, db.ExpireIdleSandboxParams{ID: row.ID, IdleSince: since})
+	})
+}
+
+// transitionWith persists one transition. A nil update uses the plain compare-and-set on the
+// previous state; a custom one may add conditions, and changing no row means ErrNotRunning.
+func (s *Service) transitionWith(ctx context.Context, row db.Sandbox, event Event, reason, instance string, update func(*db.Queries) (int64, error)) (db.Sandbox, error) {
 	next, commands := Step(Phase(row.State), event)
 	if len(commands) == 0 {
 		return db.Sandbox{}, ErrNotRunning
@@ -252,12 +267,23 @@ func (s *Service) transition(ctx context.Context, row db.Sandbox, event Event, r
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.store.Queries.WithTx(tx)
-	n, err := q.UpdateSandboxState(ctx, db.UpdateSandboxStateParams{State: string(next), ContainerID: container, EndedAt: ended, EndReason: endReason, ID: row.ID, PreviousState: row.State})
+	if update == nil {
+		update = func(q *db.Queries) (int64, error) {
+			return q.UpdateSandboxState(ctx, db.UpdateSandboxStateParams{State: string(next), ContainerID: container, EndedAt: ended, EndReason: endReason, ID: row.ID, PreviousState: row.State})
+		}
+	}
+	n, err := update(q)
 	if err != nil {
 		return db.Sandbox{}, err
 	}
 	if n != 1 {
 		return db.Sandbox{}, ErrNotRunning
+	}
+	// The idle clock starts when the sandbox becomes usable, so a slow create cannot use it up.
+	if next == Running {
+		if _, err = q.TouchSandbox(ctx, db.TouchSandboxParams{ID: row.ID, LastActivityAt: now}); err != nil {
+			return db.Sandbox{}, err
+		}
 	}
 	if err = q.RecordSandboxTransition(ctx, db.RecordSandboxTransitionParams{SandboxID: row.ID, State: string(next), At: now, Reason: endReason}); err != nil {
 		return db.Sandbox{}, err

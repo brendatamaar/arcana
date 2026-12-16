@@ -53,13 +53,13 @@ Honest result labels used below:
 
 | Finding | Invariant | Severity | Status | PR |
 | :--- | :--- | :--- | :--- | :--- |
-| V1 | INV-2 | Low | Open (fix in progress) | — |
+| V1 | INV-2 | Low | Fixed | PR #4 |
 | V2 | INV-3 | High | Open | — |
-| V3 | INV-3 | Medium | Open | — |
+| V3 | INV-3 | Medium | Fixed | PR #5 |
 | V4 | INV-4 | High | Open | — |
 | V5 | INV-7 | Low | Fixed | PR #3 |
 
-All five violations below are confirmed against the real Go code with deterministic, zero-sleep failing tests under `-tags=audit`.
+All five violations below were confirmed against the audited commit with deterministic, zero-sleep failing tests under `-tags=audit`. When a finding is fixed its tests lose the tag and run in `make check`.
 
 ### V1 — Watchdog Admitted After Destroy Requested (INV-2)
 - **Severity:** Low (read-only `du -sb /workspace` scan; does not mutate user files or leak across keys, though it violates INV-2 strictly and can trigger a secondary destroy path on status failure)
@@ -91,8 +91,9 @@ All five violations below are confirmed against the real Go code with determinis
 - **Short trace:**
   - **V3a (activity race):** `Reap` reads `last_activity_at` from `ListActiveSandboxes` -> sees idle -> concurrent `Activity`/`Keepalive` updates `last_activity_at` -> `Reap` calls `Destroy(..., "idle")` which only checks `WHERE state = 'running'` and destroys the active sandbox.
   - **V3b (running user work):** A user command runs longer than `idle_timeout_seconds` (`30s`). `Reap` checks only `last_activity_at` (set at command start), ignores the unfinished user exec, and destroys the sandbox with `state="expired", end_reason="idle"` while the command is still running.
-- **Failing Go tests:** `TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity` and `TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
-- **Smallest design change:** Make the idle-expiry state transition atomic in SQLite: only transition `running -> destroying` for reason `"idle"` when `last_activity_at + idle_timeout_seconds <= now` **AND** no unfinished user command or file transfer is active. **Important:** Do **not** filter by `execs.internal = 0` alone, because both file transfers (which count as user activity) and workspace watchdog scans (which must not) currently set `internal = 1`. Track user work vs. watchdog scans explicitly (e.g., an `exec_kind` column or explicit `counts_as_activity` flag).
+- **Failing Go tests:** `TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity` and `TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec` in [audit_v3_inv3_test.go](../internal/orchestrator/audit_v3_inv3_test.go)
+- **Fix:** migration `00007_exec_kind` adds `execs.kind` (`user`, `file`, `watchdog`) and `ExpireIdleSandbox` decides and records idle expiry in one statement. Fixing it exposed one more gap: a finished exec closed its row before recording its activity, leaving a moment with neither. `finishExec` now records activity first. The cross-review found a second one: the idle clock ran during the create and while a restore hashed its archive. It now starts at `running`, and a snapshot sandbox whose transfer has not started counts as busy. If the server stops at that point, startup reconciliation removes the half-restored sandbox as `lost`. The tests are in [audit_v3_inv3_test.go](../internal/orchestrator/audit_v3_inv3_test.go) and run in `make check`.
+- **Smallest design change (as proposed by the audit):** Make the idle-expiry state transition atomic in SQLite: only transition `running -> destroying` for reason `"idle"` when `last_activity_at + idle_timeout_seconds <= now` **AND** no unfinished user command or file transfer is active. **Important:** Do **not** filter by `execs.internal = 0` alone, because both file transfers (which count as user activity) and workspace watchdog scans (which must not) currently set `internal = 1`. Track user work vs. watchdog scans explicitly (e.g., an `exec_kind` column or explicit `counts_as_activity` flag).
 
 ### V4 — Unowned Resource Leaks & Missing 2-Minute Create Deadline (INV-4)
 - **Severity:** High (confirmed PRD "not met": leaked containers/volumes/networks/proxies persist until server restart; hung creates have no deadline)

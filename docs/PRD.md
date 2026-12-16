@@ -120,7 +120,7 @@ Requirement tags below (`[v0.1]`, `[v0.2]`, …) state the release in which each
 - **FR-LC-2 [v0.1]** Get, list (filter by state and label) and destroy sandboxes. A key sees only its own sandboxes unless it is an admin key.
 - **FR-LC-3 [v0.1]** Sandbox states: `creating → running → destroying → destroyed`, plus terminal states `failed` and `expired`. Every transition is persisted with a timestamp and, where relevant, a reason.
 - **FR-LC-4 [v0.1]** TTL: each sandbox has an absolute `expires_at`. Requested TTL is capped by `limits.max_ttl_seconds`.
-- **FR-LC-5 [v0.1]** Idle timeout: a sandbox with no API activity (exec, files, keepalive) for `idle_timeout_seconds` is destroyed.
+- **FR-LC-5 [v0.1]** Idle timeout: a sandbox with no API activity (exec, files, keepalive) for `idle_timeout_seconds` is destroyed. A user command or file transfer (snapshot transfers included) counts as activity for as long as it runs, and the idle clock restarts when it ends. It starts when the sandbox becomes `running`, and restoring a snapshot counts as a transfer from that moment. The workspace watchdog scan is not activity. The absolute TTL and the exec time limits still apply to running work, so it can never keep a sandbox past its TTL.
 - **FR-LC-6 [v0.1]** Keepalive endpoint extends idle time (never beyond `expires_at`).
 - **FR-LC-7 [v0.1]** Reaper destroys expired and idle sandboxes; reason recorded (`ttl`, `idle`, `exec_deadline`, `disk_quota`).
 - **FR-LC-8 [v0.1]** Startup reconciliation: on start, Arcana lists all containers, networks and volumes carrying the label `arcana.managed=true`, compares them with the database, destroys orphans, and marks database records whose containers are gone as `failed` with reason `lost`.
@@ -1050,15 +1050,15 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
 - **Rule.** Once destroy is requested for a sandbox, no new exec, file, archive or snapshot operation is admitted. Work admitted earlier may be interrupted, but it is never reported as a success if its result is interrupted or uncertain (INV-5).
 - **Why.** Late work races with cleanup and can leave an unproven command running or report a result from a half-destroyed sandbox.
 - **Scope.** Exec, streaming exec, files, archives, snapshots and the workspace watchdog.
-- **Status.** not met. User-facing paths are guarded: admission touches the sandbox row with an update that requires `state = 'running'`. The watchdog path (`execActivity` with `maintenance=true`) only calls `Get` and checks the state it read, so `TouchSandbox` does not guard it, and no path re-checks the state between admission and the helper launch.
+- **Status.** met. Every path, the watchdog included, is admitted by the statement that inserts its `execs` row, which inserts nothing unless the sandbox is `running` in the same write. Proven by `TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy` (watchdog scan) and `TestAudit_V1_INV2_DestroyBetweenActivityAndCreateExec` (user command and file transfer, the path that archives and snapshots also use).
 - **Check.** Quint for admission against destroy ordering. Tests with a real Docker destroy during an exec, a file transfer and a watchdog scan.
 
 **INV-3. An expired sandbox is destroyed on time.**
 
-- **Rule.** After a sandbox's TTL or idle deadline passes, Arcana records the destroy request within 5 seconds, and the runtime resources are gone within 60 seconds. The 60 seconds assumes a responsive Docker. If Docker does not respond, Arcana keeps retrying and reports itself unhealthy. Recording the destroy request never waits for Docker. Several hung sandboxes cannot starve the others.
+- **Rule.** After a sandbox's TTL or idle deadline passes, Arcana records the destroy request within 5 seconds, and the runtime resources are gone within 60 seconds. The 60 seconds assumes a responsive Docker. If Docker does not respond, Arcana keeps retrying and reports itself unhealthy. Recording the destroy request never waits for Docker. Several hung sandboxes cannot starve the others. A sandbox is never destroyed as idle while a user command or file transfer is running in it, or after activity that was recorded before the destroy request (FR-LC-5). A command or transfer record that never closes can hold off idle expiry only until the TTL.
 - **Why.** TTL is a promise about cost and exposure. A hung runtime call for one sandbox must not keep all the others alive.
 - **Scope.** The reaper and its destroy path. Worker counts and per-call timeouts are design details and are not part of this PRD.
-- **Status.** not met. The reaper is a single sequential loop. Each `Destroy` calls the driver with the server context and no deadline in the orchestrator, so one hung runtime call stops the loop for every other sandbox. The request is recorded before the driver call, but in the same sequential step.
+- **Status.** not met. The reaper is a single sequential loop. Each `Destroy` calls the driver with the server context and no deadline in the orchestrator, so one hung runtime call stops the loop for every other sandbox. The request is recorded before the driver call, but in the same sequential step. The idle part of the rule is met: one statement checks the last activity and the unfinished work and records the request.
 - **Check.** Quint for fairness and starvation (one hung destroy, many expired). Tests with fault injection on the fake driver, and a paused Docker daemon.
 
 **INV-4. No managed resource stays without an owner.**
@@ -1188,7 +1188,7 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
 | ID | Status today | Target release | Main check |
 |---|---|---|---|
 | INV-1 | unclear | v0.5 | Bend, Quint, tests |
-| INV-2 | not met | v0.5 | Quint, tests |
+| INV-2 | met | v0.5 (keep) | Quint, tests (`TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy`, `TestAudit_V1_INV2_DestroyBetweenActivityAndCreateExec`) |
 | INV-3 | not met | v0.5 | Quint, tests |
 | INV-4 | not met | v0.5 | Quint, tests |
 | INV-5 | met | v0.5 (keep) | Bend, tests |

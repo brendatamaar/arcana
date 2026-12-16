@@ -4,39 +4,9 @@ package orchestrator
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/brendatamaar/arcana/internal/auth"
-	"github.com/brendatamaar/arcana/internal/config"
-	"github.com/brendatamaar/arcana/internal/runtime"
-	"github.com/brendatamaar/arcana/internal/runtime/fake"
-	"github.com/brendatamaar/arcana/internal/store"
 )
-
-func auditFixture(t *testing.T) (*Service, *faultDriver, auth.Principal, auth.Principal, *hookClock) {
-	t.Helper()
-	database, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	keys := auth.New(database, auth.SystemClock{})
-	owner, _, err := keys.Create(context.Background(), "owner", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, _, err := keys.Create(context.Background(), "other", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clock := newHookClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	driver := newFaultDriver()
-	cfg := config.Default()
-	cfg.Workspace.Backend = "volume"
-	return New(database, driver, cfg, clock), driver, auth.Principal{ID: owner.ID}, auth.Principal{ID: other.ID}, clock
-}
 
 type healthChecker interface {
 	Healthy() bool
@@ -159,105 +129,6 @@ func TestAudit_V2_INV3_HungDestroyStarvesOtherExpiredSandboxes(t *testing.T) {
 	}
 	if !hc.Healthy() {
 		t.Fatalf("V2 (INV-3) VIOLATED: service remained unhealthy after all hung destroys recovered")
-	}
-}
-
-// V3a (INV-3, Severity: Medium): Activity recorded between Reap's idle decision (ListActiveSandboxes
-// read + expiryReason) and Destroy's commit is ignored; active sandbox is falsely destroyed as "idle".
-// Uses a single sandbox and clock.onNow — zero reliance on sequential reaping.
-func TestAudit_V3a_INV3_FalseIdleDestroyOnConcurrentActivity(t *testing.T) {
-	s, _, owner, _, clock := auditFixture(t)
-	ctx := context.Background()
-	ttl := int64(600)
-	idle := int64(30)
-	sbx, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl, IdleTimeoutSeconds: &idle})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Advance clock to t0 + 35s: ListActiveSandboxes reads last_activity_at=t0 (appears idle).
-	clock.Advance(35 * time.Second)
-
-	// Hook Reap's s.clock.Now() call (between ListActiveSandboxes read and Destroy commit)
-	// to record fresh user activity on the SAME sandbox right before Destroy commits.
-	activityRecorded := false
-	clock.mu.Lock()
-	clock.onNow = func(time.Time) {
-		clock.mu.Lock()
-		if activityRecorded {
-			clock.mu.Unlock()
-			return
-		}
-		activityRecorded = true
-		clock.onNow = nil
-		clock.mu.Unlock()
-		if _, err := s.Activity(ctx, owner, sbx.ID); err != nil {
-			t.Errorf("Activity on %s failed: %v", sbx.ID, err)
-		}
-	}
-	clock.mu.Unlock()
-
-	if err := s.Reap(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if !activityRecorded {
-		t.Fatal("test setup error: Reap clock.Now hook for concurrent Activity did not fire")
-	}
-
-	got, err := s.Get(ctx, owner, sbx.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != string(Running) {
-		t.Fatalf("V3a (INV-3) VIOLATED: sandbox %s had activity recorded at %v between idle decision and commit, yet was destroyed with state=%q reason=%q", sbx.ID, clock.Now(), got.State, got.EndReason.String)
-	}
-}
-
-// V3b (INV-3, Severity: Medium): A running user command counts as activity (owner decision),
-// yet Reap destroys the sandbox as "idle" while the user command is still running.
-func TestAudit_V3b_INV3_IdleDestroyDuringRunningUserExec(t *testing.T) {
-	s, driver, owner, _, clock := auditFixture(t)
-	ctx := context.Background()
-	ttl := int64(600)
-	idle := int64(30)
-	row, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl, IdleTimeoutSeconds: &idle})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	execGate := make(chan struct{})
-	execStarted := make(chan struct{}, 1)
-	if err := driver.QueueExec(fake.Script{ExitGate: execGate}); err != nil {
-		t.Fatal(err)
-	}
-	driver.onExecPre = func(context.Context, string, runtime.ExecRequest) {
-		select {
-		case execStarted <- struct{}{}:
-		default:
-		}
-	}
-
-	cmd := []string{"sleep", "60"}
-	execDone := make(chan error, 1)
-	go func() {
-		_, err := s.Exec(ctx, owner, row.ID, ExecRequest{Cmd: &cmd})
-		execDone <- err
-	}()
-	waitSignal(t, execStarted, "user Exec entered driver.Exec")
-
-	// Advance clock past idle timeout (35s > 30s) while still well under TTL (600s) and exec timeout (120s).
-	clock.Advance(35 * time.Second)
-	_ = s.Reap(ctx)
-
-	close(execGate)
-	_ = waitErr(t, execDone, "user Exec completion")
-
-	got, err := s.Get(ctx, owner, row.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != string(Running) {
-		t.Fatalf("V3b (INV-3) VIOLATED: sandbox %s was destroyed (state=%q reason=%q) while a user exec was actively running", row.ID, got.State, got.EndReason.String)
 	}
 }
 

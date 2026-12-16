@@ -46,12 +46,21 @@ SELECT count(*) FROM sandboxes WHERE state IN ('creating','running','destroying'
 -- name: UpdateSandboxState :execrows
 UPDATE sandboxes SET state = ?, container_id = ?, ended_at = ?, end_reason = ? WHERE id = ? AND state = sqlc.arg(previous_state);
 
+-- name: ExpireIdleSandbox :execrows
+-- One statement decides and records idle expiry, so activity or work that starts first always wins.
+-- Any unfinished exec other than a watchdog scan is work in progress, and so is a restore that is
+-- still checking its archive: a snapshot sandbox whose first file transfer has not been recorded yet.
+UPDATE sandboxes SET state = 'destroying', end_reason = 'idle'
+WHERE sandboxes.id = sqlc.arg(id) AND sandboxes.state = 'running' AND sandboxes.idle_timeout_seconds > 0 AND sandboxes.last_activity_at <= sqlc.arg(idle_since)
+AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog')
+AND (sandboxes.source <> 'snapshot' OR EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind = 'file'));
+
 -- name: TouchSandbox :execrows
 UPDATE sandboxes SET last_activity_at = MAX(last_activity_at,sqlc.arg(last_activity_at)) WHERE id = sqlc.arg(id) AND state = 'running';
 
 -- name: CreateExec :one
-INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal)
-SELECT sqlc.arg(id), sandboxes.id, sqlc.arg(command), sqlc.arg(is_shell), sqlc.arg(cwd), sqlc.arg(tty), sqlc.arg(started_at), sqlc.arg(internal)
+INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal,kind)
+SELECT sqlc.arg(id), sandboxes.id, sqlc.arg(command), sqlc.arg(is_shell), sqlc.arg(cwd), sqlc.arg(tty), sqlc.arg(started_at), sqlc.arg(internal), sqlc.arg(kind)
 FROM sandboxes
 WHERE sandboxes.id = sqlc.arg(sandbox_id) AND sandboxes.state = 'running'
 RETURNING *;
@@ -68,8 +77,12 @@ SELECT * FROM execs WHERE sandbox_id = ? AND id > ? ORDER BY id LIMIT MIN(MAX(CA
 -- name: ListActiveSandboxes :many
 SELECT * FROM sandboxes WHERE id > ? AND state IN ('creating','running','destroying') ORDER BY id LIMIT 1000;
 
--- name: HasUnfinishedExec :one
-SELECT EXISTS(SELECT 1 FROM execs WHERE sandbox_id = ? AND ended_at IS NULL);
+-- name: HasInterruptedWork :one
+-- For startup only. Besides an unfinished exec, a snapshot sandbox with no recorded work was cut off
+-- before its restore began. Rows older than migration 00006 record that transfer as kind 'user'.
+SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = sqlc.arg(id) AND execs.ended_at IS NULL
+UNION ALL SELECT 1 FROM sandboxes WHERE sandboxes.id = sqlc.arg(id) AND sandboxes.source = 'snapshot'
+ AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog'));
 
 -- name: FailUnfinishedExecs :exec
 UPDATE execs SET ended_at = ?, cancelled = 1 WHERE sandbox_id = ? AND ended_at IS NULL;
