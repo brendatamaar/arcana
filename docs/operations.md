@@ -24,6 +24,27 @@ Commands interrupted by a restart fail closed. Startup reconciliation removes
 orphaned containers, volumes, networks and proxies that this installation owns.
 Shutdown waits up to `server.shutdown_timeout_seconds`.
 
+Startup waits at most 20 seconds for sandboxes that must be destroyed. A destroy
+that takes longer continues in the background, and `arcana_healthy` is 0 until it
+succeeds. With Docker, a volume, network or proxy that cannot be removed within
+the startup limits is logged as a warning and **stays until the next start**.
+
+### One server per data directory
+
+`arcana serve` locks `data_dir/serve.lock` until it ends. A second server on the
+same `data_dir` stops with `another arcana serve is already using data_dir ...`.
+The kernel releases the lock when the process ends, also after a crash, so never
+delete the file. `arcana keys` and `arcana doctor` work while the server runs.
+
+The lock cannot protect a **copy** of `data_dir`, and a network file system may
+not support it between machines. Keep `data_dir` on a local disk.
+
+`data_dir/doctor.lock` tells the server that `arcana doctor` is using a test
+sandbox. The server creates it, and doctor may run as root or as the server's
+user. On a new installation, start the server or run doctor **as the server's
+user** first: whoever comes first owns the database, and a server that runs as a
+normal user cannot open files that belong to root.
+
 ## API keys
 
 ```sh
@@ -80,6 +101,18 @@ same `data_dir` path and a matching or newer Arcana version. A backup taken
 while a snapshot is being written may contain a `.part` file; Arcana removes
 those at startup.
 
+### Restoring
+
+Stop Arcana before you restore a backup, and never replace the database while it
+runs. A restored database does not know anything that happened after the backup.
+At the next start Arcana **deletes** sandboxes, workspaces and snapshots that were
+created since then, because nothing records who owns them. API keys that were
+revoked since then are valid again, so revoke them once more. If you need a
+sandbox that is newer than the backup, download its files before you restore.
+
+Never start a second server from a copy of `data_dir` on the same Docker Engine.
+Both would treat each other's sandboxes as leftovers and delete them.
+
 ## Snapshots
 
 A snapshot is a gzip tar of a sandbox's `/workspace`, streamed out through exec
@@ -124,6 +157,18 @@ the request is not recorded as a success.
 
 Back up, replace the binary or package, then `systemctl restart arcana`. Read
 the CHANGELOG first. Run `arcana doctor` afterwards. See [install](install.md).
+
+**Pull the new proxy image before you restart.** A start replaces the egress proxy
+of every running sandbox with network mode `allowlist`, using the image in
+`network.proxy_image`. Arcana does not pull it. If you change that setting, or
+your Docker removed the old image, run `docker pull <image>` (or build it) first:
+
+- Image missing in Docker: the server refuses to start and changes nothing. Pull
+  the image and start again. `arcana doctor` also reports it.
+- No proxy can be started: the server refuses to start and names the sandboxes.
+  None of them ends, but they have no network until a start succeeds.
+- Only some proxies fail, also at a second try: those sandboxes end with reason
+  `lost`, and the server starts.
 
 Sandboxes keep the helper they were created with. When an upgrade changes how
 uploads work, as the release after 0.3.0 does, uploading into an older sandbox is

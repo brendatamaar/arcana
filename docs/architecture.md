@@ -47,7 +47,8 @@ A sandbox moves `creating` to `running`, then `destroying` to `destroyed`, or en
 Every transition is stored with a timestamp and a reason (`ttl`, `idle`, `exec_deadline`, `disk_quota`,
 `requested`, `lost`, ...), and the dashboard shows that history. Creating a sandbox reserves quota and a
 database row first, then starts the container; if the daemon crashes between the two, startup reconciliation
-finds the labelled container, volume or network and removes or fails it. Arcana never leaves orphans behind.
+finds the labelled container, volume or network and removes or fails it. What Docker refuses to
+remove at that moment is retried (containers) or logged and removed at the next start (volumes, networks).
 
 A background reaper destroys sandboxes past their absolute TTL or idle timeout (TTL wins), and a watchdog
 measures each volume workspace and destroys sandboxes that exceed their disk quota.
