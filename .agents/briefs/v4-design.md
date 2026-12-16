@@ -226,7 +226,7 @@ A failed write may still have been committed. `settle` re-reads the row, with it
 | No row | Ownership ends. Destroy the instance if there is one. |
 | `creating` | Compare-and-set to `failed` with the pending reason. Then ownership ends. |
 | `running` | The commit did succeed. Keep the sandbox and return it as a success. Today it would be destroyed (F5). |
-| `destroying` or terminal | Remove the claim. The row, or nobody, is the owner. |
+| `destroying` or terminal | Ownership may end. If the driver returned an instance, `startInstanceDestroy` comes first, then the claim is removed (§1.3). |
 | Read fails | Keep the claim and set `unsettled`. Delete nothing. Each sweep pass tries again. |
 
 ### 2.6 Lock order
@@ -324,7 +324,7 @@ confirmUnowned(id):
 - Candidates that failed before go last, so a few stuck IDs do not block the rest.
 - **Separate budget.** The V2 registry marks sweep attempts. They do not count towards its `max_sandboxes` cap, so leaks cannot use up the slots that expired sandboxes need (INV-3). §3.6 describes the sweep's own limits.
 - **Same timeout.** V2's `cancelLateDestroys` also cancels sweep attempts after 20 s.
-- **Separate health.** A failed sweep attempt is not written to `destroys.failing`. Otherwise health would turn false at the first failed try and flip back at the next reaper pass, because `forgetFailures` drops IDs without a row. The sweep uses `dirtySince` instead.
+- **Separate health.** A failed sweep attempt is not written to `destroys.failing`. Otherwise health would turn false at the first failed try and flip back at the next reaper pass, because `forgetFailures` drops IDs without a row. The sweep uses `dirtySince` instead. Two places in V2 must therefore skip sweep attempts: `cancelLateDestroys`, which writes `failing` (`destroy.go:195`), and `Healthy()`, which looks for any attempt older than 20 s (`destroy.go:212-216`). `cancelLateDestroys` still cancels them and marks them late.
 - If an ID is also in `destroys.unrecorded`, a successful reclaim removes that entry, as a V2 destroy does.
 
 **Timing.** The sweep is its own loop in `Maintain`, never part of `Reap`. It runs every 60 s and also when woken by a failed create, with at most one pass queued. Each Docker list has a 15 s limit. All limits use the injected clock. With a responsive Docker a leak is gone in little more than a minute, leaving time for about three more attempts within 5 minutes.
@@ -457,7 +457,7 @@ In the fourth case the row is read first and memory second. That is the opposite
 
 V4 adds two things to the registry:
 
-- `startReclaim`, an attempt that runs `Reclaim`, is left out of the cap, and does not write to `failing` (§3.3).
+- `startReclaim`, an attempt that runs `Reclaim`, is left out of the cap, does not write to `failing`, and is skipped by the 20 s check in `Healthy()` (§3.3).
 - The end event for a row comes from one function: reason `lost` ends as `failed`, `ttl` and `idle` as `expired`, anything else as `destroyed`. Today `startRowDestroy` and `Reconcile` each have their own copy without `lost`.
 
 ### 5.2 Races
@@ -499,7 +499,7 @@ Why this is safe:
 
 In the worst case the steps add up to 15 + 20 + 20 + 20 seconds, plus 20 for every further four proxies that hang.
 
-**Other drivers.** `PruneOrphans` stays. Docker's is split: the proxy restart becomes step 5 and the deletes become step 6. containerd's gets a second set, `busy`: every sandbox whose destroy was still running at the end of step 4. `pruneNetworks` and the workspace loop **skip** a busy sandbox completely, so its network is neither restored nor removed while the destroy works on it. Putting it into `keep` would be wrong, because `keep` restarts the proxy (`containerd/network.go:304`). Its destroy removes the network and files itself, and the next start finds anything left. The call gets a limit of 60 seconds and, as today, an error stops startup. This is the only change to a frozen driver, and it is part of the startup bug fix.
+**Other drivers.** `PruneOrphans` stays. Docker's is split: the proxy restart becomes step 5 and the deletes become step 6. containerd's gets a second set, `busy`: every sandbox whose destroy had **not succeeded** by the end of step 4: still running, failed, or not started because V2's limit was reached. `pruneNetworks` and the workspace loop **skip** a busy sandbox completely, so its network is neither restored nor removed while the destroy works on it. Putting it into `keep` would be wrong, because `keep` restarts the proxy (`containerd/network.go:304`). Its destroy removes the network and files itself, and the next start finds anything left. The call gets a limit of 60 seconds and, as today, an error stops startup. This is the only change to a frozen driver, and it is part of the startup bug fix.
 
 **If startup fails after step 3** (doctor, bootstrap or listener), destroys may still be running. `serve` therefore registers `stopDestroys` with `defer` before it calls `Reconcile`, so it runs before the driver and the database close. Today only a running server does this.
 
@@ -664,14 +664,14 @@ The mutation column names the change each test must catch. All mutations are mad
 | T15 | Sweep during a snapshot restore: untouched | Ignore `running` rows |
 | T16 | `Maintain` runs and joins the sweep; a hung list does not delay `Reap` | Call `Sweep` from `Reap` |
 | T17 | A second `serve` process on the same `data_dir` is refused with the error text and has not touched the database; `arcana keys create` works meanwhile; after `kill -9` of the first, a new one starts | Remove the lock, or take it after the database is opened |
-| T18 | Five stuck orphans and one good one: the good one is removed; health false after 4 minutes, then true, without flipping in between | Stop at the first error, use a fixed order, or write to `destroys.failing` |
+| T18 | Five stuck orphans and one good one: the good one is removed; health stays true at 20 s, is false after 4 minutes, then true, without flipping in between | Stop at the first error, use a fixed order, write to `destroys.failing`, or let `Healthy()` count sweep attempts |
 | T19 | A driver without `Sweeper`: no create timer, no sweep, same create calls as before | Enable the deadline for every driver |
 | T20 | `doctor.lock` is held: the sweep deletes nothing. After release, a leftover doctor sandbox is removed | Ignore the lock |
 | R1 | Startup with one hung destroy and two healthy ones: `Reconcile` returns after 20 s, the healthy ones are gone, the hung row is `destroying` and admits no exec. After the call is released the row is `failed`, reason `lost` | Wait without a limit |
 | R2 | Startup with a hung orphan container: `Reconcile` returns, the instance counts as capacity and the reaper removes it later | Call `driver.Destroy` directly |
 | R3 | Crash after each step of §5.3, then start again: same end state and reason `lost` | Destroy before the decision is written, or drop the `lost` case from the end event |
 | R4 | `driver.List` hangs: startup fails within 15 s with a clear error | Remove the limit |
-| R5 | containerd: a sandbox whose destroy hangs at startup gets no new proxy and loses no file or network before the destroy ends. Cases: its container still exists, and its container is already gone | Put it into `keep`, or leave it out of both sets |
+| R5 | containerd: a sandbox whose destroy hangs at startup gets no new proxy and loses no file or network before the destroy ends. The same if the destroy failed at once or could not start. Cases: its container still exists, and its container is already gone | Put it into `keep`, leave it out of both sets, or count only running destroys as `busy` |
 | R7 | Startup fails after `Reconcile` left a destroy running: the attempt is cancelled and has ended before the driver and database close | Remove the `defer` |
 | R6 | A proxy that cannot be restarted ends only its own sandbox, reason `lost`, and startup continues | Return the error |
 
