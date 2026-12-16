@@ -18,6 +18,10 @@ import (
 // room for retries within the 60 seconds of INV-3.
 const destroyTimeout = 20 * time.Second
 
+// destroyStopGrace lets cancelled attempts return at shutdown before the store and driver close,
+// even when the shutdown limit is already used up.
+const destroyStopGrace = 2 * time.Second
+
 var (
 	errDestroyTimeout = errors.New("runtime did not finish in time")
 	errDestroyBusy    = errors.New("too many destroys in flight")
@@ -55,9 +59,14 @@ func newDestroyRegistry() destroyRegistry {
 // The attempt keeps the caller's context values, such as the audit principal, not its cancellation.
 func (s *Service) startDestroy(ctx context.Context, sandboxID, instance string, finish func(context.Context) error) *destroyAttempt {
 	now := s.clock.Now()
+	s.destroys.mu.Lock()
+	defer s.destroys.mu.Unlock()
+	return s.startDestroyLocked(ctx, now, sandboxID, instance, finish)
+}
+
+// startDestroyLocked is startDestroy for a caller that holds destroys.mu.
+func (s *Service) startDestroyLocked(ctx context.Context, now time.Time, sandboxID, instance string, finish func(context.Context) error) *destroyAttempt {
 	r := &s.destroys
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if current := r.attempts[sandboxID]; current != nil {
 		return current
 	}
@@ -153,6 +162,19 @@ func (s *Service) startInstanceDestroy(ctx context.Context, instance runtime.Ins
 	return s.startDestroy(ctx, instance.SandboxID, instance.ID, nil)
 }
 
+// retryInstanceDestroy continues a destroy listed by unrecordedDestroys, unless it ended since then.
+func (s *Service) retryInstanceDestroy(ctx context.Context, sandboxID, instance string) *destroyAttempt {
+	now := s.clock.Now()
+	s.destroys.mu.Lock()
+	defer s.destroys.mu.Unlock()
+	if _, pending := s.destroys.unrecorded[sandboxID]; !pending {
+		ended := &destroyAttempt{done: make(chan struct{})}
+		close(ended.done)
+		return ended
+	}
+	return s.startDestroyLocked(ctx, now, sandboxID, instance, nil)
+}
+
 // unrecordedDestroys returns a copy; these instances still use capacity.
 func (s *Service) unrecordedDestroys() map[string]string {
 	s.destroys.mu.Lock()
@@ -224,9 +246,11 @@ func (s *Service) forgetFailures(candidates []string, due []db.Sandbox) {
 	}
 }
 
-// stopDestroys cancels every attempt and waits for them within ctx. Their rows stay destroying, so
-// the next start resumes them.
+// stopDestroys cancels every attempt and gives them a short time to return. Their rows stay
+// destroying, so the next start resumes them.
 func (s *Service) stopDestroys(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), destroyStopGrace)
+	defer cancel()
 	s.destroys.mu.Lock()
 	attempts := slices.Collect(maps.Values(s.destroys.attempts))
 	s.destroys.mu.Unlock()

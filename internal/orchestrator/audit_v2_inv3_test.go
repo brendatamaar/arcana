@@ -462,6 +462,41 @@ func TestPool_FailedEvictionNeverReturnsToThePool(t *testing.T) {
 	}
 }
 
+// A pool member taken for a create that is then refused counts as capacity until it is gone.
+// Otherwise another create could pass the gate and exceed the limit.
+func TestPool_RefusedCreateKeepsItsMemberCounted(t *testing.T) {
+	s, _, owner, _, clock := auditFixture(t)
+	s.cfg.Limits.MaxSandboxesPerKey = 1
+	s.cfg.Templates[0].WarmPool = 1
+	createN(t, s, owner, 1)
+	if err := s.FillPool(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var seen, gateHeld bool
+	clock.onNow = func(time.Time) {
+		if !seen && len(s.unrecordedDestroys()) == 1 {
+			seen, gateHeld = true, len(s.createGate) == 1
+		}
+	}
+	if _, err := s.Create(context.Background(), owner, CreateRequest{Template: "base"}); !errors.Is(err, ErrQuota) {
+		t.Fatalf("want a quota refusal, got %v", err)
+	}
+	if !seen || !gateHeld {
+		t.Fatalf("member registered=%t while the create gate was held=%t", seen, gateHeld)
+	}
+}
+
+// The reaper and a create work from a copy of the list, which may be out of date by then.
+func TestRetryInstanceDestroy_SkipsWhatHasEnded(t *testing.T) {
+	s, driver, _, _, _ := auditFixture(t)
+	if err := s.retryInstanceDestroy(context.Background(), "sbx_gone", "gone").wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := driver.destroyCallCount("gone"); n != 0 {
+		t.Fatalf("%d calls for an instance that is already gone", n)
+	}
+}
+
 // Shutdown records every sandbox, is not held up past its limit by a hung one, and leaves no
 // destroy running if the runtime honours cancellation.
 func TestShutdown_HungDestroyDoesNotHoldUpTheOthers(t *testing.T) {
@@ -470,7 +505,15 @@ func TestShutdown_HungDestroyDoesNotHoldUpTheOthers(t *testing.T) {
 	rows := createN(t, s, owner, 3)
 	slices.SortFunc(rows, func(a, b db.Sandbox) int { return strings.Compare(a.ID, b.ID) })
 	hit := make(chan struct{}, 1)
-	driver.setDestroyFault(rows[0].ContainerID.String, faultHang, make(chan struct{}), hit)
+	hung := rows[0].ContainerID.String
+	driver.setDestroyFault(hung, faultHang, make(chan struct{}), nil)
+	driver.onDestroyPre = func(ctx context.Context, id string) {
+		if id == hung {
+			hit <- struct{}{}
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond) // a cancelled call needs a moment to return
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Shutdown(ctx) }()
@@ -481,7 +524,10 @@ func TestShutdown_HungDestroyDoesNotHoldUpTheOthers(t *testing.T) {
 	if err := waitErr(t, done, "Shutdown"); err == nil {
 		t.Fatal("unfinished destroy reported as success")
 	}
-	eventually(t, "cancelled destroy returning", func() bool { return inFlight(s) == 0 })
+	// The store and the driver close right after Shutdown, so this must hold at once.
+	if n := inFlight(s); n != 0 {
+		t.Fatalf("%d destroys still running after Shutdown", n)
+	}
 	if got, err := s.Get(context.Background(), owner, rows[0].ID); err != nil || got.State != string(Destroying) {
 		t.Fatalf("hung sandbox must stay destroying for the next start: %s %v", got.State, err)
 	}

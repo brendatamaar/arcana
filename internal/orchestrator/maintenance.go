@@ -154,7 +154,7 @@ func (s *Service) startDueDestroys(ctx context.Context) ([]*destroyAttempt, erro
 		attempts = append(attempts, s.startRowDestroy(ctx, row))
 	}
 	for sandboxID, instance := range s.unrecordedDestroys() {
-		attempts = append(attempts, s.startDestroy(ctx, sandboxID, instance, nil))
+		attempts = append(attempts, s.retryInstanceDestroy(ctx, sandboxID, instance))
 	}
 	return attempts, err
 }

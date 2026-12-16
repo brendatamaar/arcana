@@ -178,7 +178,7 @@ func (s *Service) makePoolRoom(ctx context.Context) error {
 	}
 	// Nothing to evict, but an instance that is on its way out may free the slot.
 	for sandboxID, instance := range ending {
-		return s.startDestroy(ctx, sandboxID, instance, nil).wait(cleanup)
+		return s.retryInstanceDestroy(ctx, sandboxID, instance).wait(cleanup)
 	}
 	return nil
 }

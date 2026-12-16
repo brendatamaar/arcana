@@ -158,11 +158,15 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 		}
 	}
 	row, err := s.reserve(ctx, principal, id, plan)
+	var rejected *destroyAttempt
+	if err != nil && available {
+		rejected = s.startInstanceDestroy(ctx, pooled) // before the gate opens, so it keeps counting as capacity
+	}
 	<-s.createGate
 	if err != nil {
-		if available {
+		if rejected != nil {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			cleanupErr := s.startInstanceDestroy(ctx, pooled).wait(cleanupCtx)
+			cleanupErr := rejected.wait(cleanupCtx)
 			cancel()
 			err = errors.Join(err, cleanupErr)
 		}
