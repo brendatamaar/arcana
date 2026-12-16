@@ -21,6 +21,8 @@ const (
 	KeyNotFound Code = "key_not_found"
 	// SandboxNotRunning is the sandbox_not_running error code.
 	SandboxNotRunning Code = "sandbox_not_running"
+	// SandboxOutdated is the sandbox_outdated error code.
+	SandboxOutdated Code = "sandbox_outdated"
 	// ExecLimitReached is the exec_limit_reached error code.
 	ExecLimitReached Code = "exec_limit_reached"
 	// PayloadTooLarge is the payload_too_large error code.
@@ -59,6 +61,8 @@ func (e *Error) Status() int {
 	case KeyNotFound:
 		return 404
 	case SandboxNotRunning:
+		return 409
+	case SandboxOutdated:
 		return 409
 	case ExecLimitReached:
 		return 409
@@ -115,6 +119,11 @@ func NewKeyNotFound(message string) *Error { return &Error{Code: KeyNotFound, Me
 // NewSandboxNotRunning constructs a sandbox_not_running error.
 func NewSandboxNotRunning(message string) *Error {
 	return &Error{Code: SandboxNotRunning, Message: message}
+}
+
+// NewSandboxOutdated constructs a sandbox_outdated error.
+func NewSandboxOutdated(message string) *Error {
+	return &Error{Code: SandboxOutdated, Message: message}
 }
 
 // NewExecLimitReached constructs a exec_limit_reached error.

@@ -24,6 +24,7 @@ func TestErrors_StatusAndEnvelope(t *testing.T) {
 		{NewFileNotFound, "file_not_found", 404},
 		{NewKeyNotFound, "key_not_found", 404},
 		{NewSandboxNotRunning, "sandbox_not_running", 409},
+		{NewSandboxOutdated, "sandbox_outdated", 409},
 		{NewExecLimitReached, "exec_limit_reached", 409},
 		{NewPayloadTooLarge, "payload_too_large", 413},
 		{NewQuotaExceeded, "quota_exceeded", 429},

@@ -100,7 +100,8 @@ func TestFiles_ListBoundedMetadataAndArchiveArgv(t *testing.T) {
 	if strings.Join(run.Cmd[len(run.Cmd)-6:], "|") != "/bin/tar|-czf|-|-C|/workspace/a ; data|." {
 		t.Fatal(run.Cmd)
 	}
-	if err = s.UploadArchive(ctx, p, row.ID, "/workspace/archive", io.NopCloser(strings.NewReader("opaque"))); err != nil {
+	d.script = fake.Script{}
+	if err = s.UploadArchive(ctx, p, row.ID, "/workspace/archive", io.NopCloser(strings.NewReader("opaque"))); err != nil || string(d.received) != "opaque" {
 		t.Fatal(err)
 	}
 }

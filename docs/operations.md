@@ -104,10 +104,36 @@ new sandbox with reason `restore_failed`. After a crash, startup reconciliation
 removes interrupted `.part` files and archives that have no database record.
 Deleting a snapshot removes the archive first, then the record.
 
+## Uploads
+
+An upload replaces the file only after Arcana has received all of it and told the
+sandbox so. If the client disconnects, sends fewer bytes than announced or exceeds
+the limit before that, or if Arcana itself stops, the old file stays as it was and
+the request is not recorded as a success.
+
+- A client that disconnects at the very end, after Arcana has received everything,
+  gets no answer. The path then holds either the old or the new file, always a
+  complete one. Read it back or upload again.
+- If the process saving the file is killed outright (out of memory, or by another
+  process in the sandbox), a temporary file named `.arcana-write-*` can remain next
+  to the target. It is safe to delete, and it disappears with the sandbox.
+- An interrupted archive upload is always reported as failed, but files extracted
+  before the interruption stay in the sandbox.
+
 ## Upgrades
 
 Back up, replace the binary or package, then `systemctl restart arcana`. Read
 the CHANGELOG first. Run `arcana doctor` afterwards. See [install](install.md).
+
+Sandboxes keep the helper they were created with. When an upgrade changes how
+uploads work, as the release after 0.3.0 does, uploading into an older sandbox is
+refused with `409 sandbox_outdated` and nothing in it changes; commands, reads,
+listings, deletes and downloads keep working. Create a new sandbox to upload again.
+
+With the Firecracker driver the helper is part of the root filesystem image, so
+new sandboxes refuse uploads too until you rebuild every image with
+`scripts/build-rootfs.sh`. `arcana doctor` starts each configured image and reports
+one that is too old. Docker and containerd need no image change.
 
 ## Capacity
 
