@@ -108,6 +108,7 @@ func TestUploadHelper_ReportsAnImageWithTheOldHelper(t *testing.T) {
 		{"current", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.FileInvalid}}, ""},
 		{"old", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.HelperUnknown}, Stderr: []byte("unknown command")}, "scripts/build-rootfs.sh"},
 		{"missing", fake.Script{ExecError: errors.New("no such file")}, "did not answer"},
+		{"diagnostics", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.FileInvalid}, Stderr: []byte("unexpected")}, "did not answer"},
 		{"unexpected success", fake.Script{}, "did not answer"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

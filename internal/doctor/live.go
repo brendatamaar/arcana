@@ -405,10 +405,10 @@ func (l Live) sandboxProbe(ctx context.Context, driver runtime.Driver, image str
 // arguments; one from before framed uploads does not know the command.
 func uploadHelper(ctx context.Context, driver runtime.Driver, instance string) error {
 	_, exit, err := probeExec(ctx, driver, instance, []string{"/opt/arcana/sbx-exec", "put"})
-	switch exit.ExitCode {
-	case protocol.FileInvalid:
+	switch {
+	case err == nil && exit.ExitCode == protocol.FileInvalid:
 		return nil
-	case protocol.HelperUnknown:
+	case exit.ExitCode == protocol.HelperUnknown:
 		return errors.New("the image contains a helper too old for uploads; rebuild it with scripts/build-rootfs.sh")
 	}
 	return errors.Join(errors.New("the upload helper did not answer"), err)

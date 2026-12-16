@@ -182,7 +182,7 @@ func putSandboxFile(filename string, limit int64, stdin io.Reader) (int64, error
 // unpackSandboxArchive passes the uploaded archive to tar. Files extracted before an upload broke off
 // stay, but the result is a failure unless the upload was complete, whatever tar says.
 func unpackSandboxArchive(directory string, limit int64, stdin io.Reader) (int64, error) {
-	tar := exec.Command("/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", directory) // #nosec G204 -- fixed options, validated sandbox path
+	tar := exec.Command("/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", directory) // #nosec G204 G702 -- no shell; fixed options and a validated sandbox path
 	return extractUpload(tar, &protocol.FrameReader{Reader: stdin, Limit: limit})
 }
 

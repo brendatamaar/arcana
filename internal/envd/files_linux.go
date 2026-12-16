@@ -116,7 +116,7 @@ func (s *Server) WriteFile(stream envdpb.Envd_WriteFileServer) error {
 	if waitErr != nil {
 		return status.Error(codes.Internal, "file writer failed")
 	}
-	return stream.SendAndClose(&envdpb.WriteFileResponse{SizeBytes: uint64(total)})
+	return stream.SendAndClose(&envdpb.WriteFileResponse{SizeBytes: uint64(total)}) // #nosec G115 -- never negative
 }
 
 // receiveFile forwards the chunks of an upload. Only a complete message with the right size, as the
@@ -135,7 +135,9 @@ func receiveFile(stream envdpb.Envd_WriteFileServer, frames *protocol.FrameWrite
 			if complete.GetSizeBytes() != uint64(total) { // #nosec G115 -- never negative
 				return 0, status.Error(codes.InvalidArgument, "the upload does not have the stated size")
 			}
-			if _, err = stream.Recv(); !errors.Is(err, io.EOF) {
+			if _, err = stream.Recv(); err != nil && !errors.Is(err, io.EOF) {
+				return 0, err
+			} else if err == nil {
 				return 0, status.Error(codes.InvalidArgument, "the complete message must be the last one")
 			}
 			if err = frames.Finish(); err != nil {

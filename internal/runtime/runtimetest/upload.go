@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/helper/protocol"
+	"github.com/brendatamaar/arcana/internal/ids"
 	"github.com/brendatamaar/arcana/internal/runtime"
 )
 
@@ -58,6 +60,32 @@ func CheckUploads(ctx context.Context, t testing.TB, driver runtime.Driver, inst
 	}
 	unchanged("cut upload")
 
+	// A client that goes away: Arcana asks the supervising helper to stop the upload.
+	execID, err := ids.New("exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervised := append([]string{"/opt/arcana/sbx-exec", "run", "--id", execID, "--timeout", "60", "--cwd", "/workspace", "--"}, put...)
+	cancelled, err := driver.Exec(ctx, instance, runtime.ExecRequest{Cmd: supervised, Cwd: "/workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, cancelled.Stdout()) }()
+	go func() { _, _ = io.Copy(io.Discard, cancelled.Stderr()) }()
+	if _, err = cancelled.Stdin().Write(whole[:len(whole)/2]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond) // the writer has its first half
+	if _, code := run(nil, "/opt/arcana/sbx-exec", "kill", "--id", execID, "--grace", "2s"); code != 0 {
+		t.Fatalf("kill: exit %d", code)
+	}
+	if _, err = cancelled.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("cancelled upload")
+
+	// Losing the connection itself. Only the Docker driver leaves the writer running, so that it
+	// cleans up; the others kill it outright, which may leave its temporary file.
 	lost, cancel := context.WithCancel(ctx)
 	defer cancel()
 	session, err := driver.Exec(lost, instance, runtime.ExecRequest{Cmd: put, Cwd: "/workspace"})
@@ -69,6 +97,12 @@ func CheckUploads(ctx context.Context, t testing.TB, driver runtime.Driver, inst
 	}
 	time.Sleep(500 * time.Millisecond) // the writer has its first half
 	cancel()
+	if !strings.HasPrefix(driver.Name(), "docker/") {
+		_, _ = session.Wait(lost)
+		if _, code := run(nil, "/bin/sh", "-c", "rm -f /workspace/uploads/.arcana-write-*"); code != 0 {
+			t.Fatalf("cleanup: exit %d", code)
+		}
+	}
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
 		if names, _ := run(nil, "/bin/ls", "-A", "/workspace/uploads"); names == "target\n" {
 			break
