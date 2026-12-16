@@ -31,6 +31,7 @@ const (
 	RuntimeUnavailable ErrorErrorCode = "runtime_unavailable"
 	SandboxNotFound    ErrorErrorCode = "sandbox_not_found"
 	SandboxNotRunning  ErrorErrorCode = "sandbox_not_running"
+	SandboxOutdated    ErrorErrorCode = "sandbox_outdated"
 	ShuttingDown       ErrorErrorCode = "shutting_down"
 	SnapshotNotFound   ErrorErrorCode = "snapshot_not_found"
 	Unauthorized       ErrorErrorCode = "unauthorized"
@@ -66,6 +67,8 @@ func (e ErrorErrorCode) Valid() bool {
 	case SandboxNotFound:
 		return true
 	case SandboxNotRunning:
+		return true
+	case SandboxOutdated:
 		return true
 	case ShuttingDown:
 		return true

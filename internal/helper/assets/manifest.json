@@ -1,7 +1,7 @@
 {
   "go_version": "go1.27.3",
   "sha256": {
-    "linux_amd64.bin": "054ff0e1e63d129bdd407c0908b03cc0d2a93c1b1db9404473c59f5086901537",
-    "linux_arm64.bin": "d6ff68eec6c86c475139e9cde9eead4096a1852171a74b630597b4646322cd3c"
+    "linux_amd64.bin": "674af85d250117f3f5e53f08ff152268d1d84f0da5b5a685031b5aa5f29a4e9e",
+    "linux_arm64.bin": "1e91eae8fca83815d1e300600eefca720fb225c4a5d1800e58e6058caca01bfa"
   }
 }

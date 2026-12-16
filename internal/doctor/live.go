@@ -198,6 +198,10 @@ func (l Live) Check(ctx context.Context, name string) (string, error) {
 		if checker, isChecker := driver.(runtime.Checker); !isChecker || !checker.HasImage(ctx, image) {
 			return "", errors.New("configured image is not available to this driver; build or import it")
 		}
+		if l.Config.Runtime.Driver == "firecracker" {
+			// The helper is part of each image here, so every image has to prove its own.
+			return l.sandboxProbe(ctx, driver, image)
+		}
 		return "image present", nil
 	}
 	engine, err := client.New(client.WithHost(l.Config.Runtime.Docker.Host))
@@ -360,6 +364,11 @@ func (l Live) driverProbe(ctx context.Context, name string) (detail string, fail
 	if image == "" {
 		return "", errors.New("runtime test needs at least one configured template image available to this driver")
 	}
+	return l.sandboxProbe(ctx, driver, image)
+}
+
+// sandboxProbe creates a hardened sandbox and proves its helper.
+func (l Live) sandboxProbe(ctx context.Context, driver runtime.Driver, image string) (detail string, failure error) {
 	id, err := ids.New("sbx")
 	if err != nil {
 		return "", err
@@ -386,7 +395,23 @@ func (l Live) driverProbe(ctx context.Context, name string) (detail string, fail
 	if err != nil || exit.ExitCode != 0 || json.Unmarshal(output, &status) != nil || status.ID != execID || !status.CleanupComplete || status.ExitCode != 0 {
 		return "", errors.New("runtime did not prove helper process cleanup")
 	}
+	if err = uploadHelper(ctx, driver, instance.ID); err != nil {
+		return "", err
+	}
 	return driver.Name() + ": hardened sandbox and helper cleanup passed", nil
+}
+
+// uploadHelper asks the helper for an upload without naming a file. A current helper refuses the
+// arguments; one from before framed uploads does not know the command.
+func uploadHelper(ctx context.Context, driver runtime.Driver, instance string) error {
+	_, exit, err := probeExec(ctx, driver, instance, []string{"/opt/arcana/sbx-exec", "put"})
+	switch exit.ExitCode {
+	case protocol.FileInvalid:
+		return nil
+	case protocol.HelperUnknown:
+		return errors.New("the image contains a helper too old for uploads; rebuild it with scripts/build-rootfs.sh")
+	}
+	return errors.Join(errors.New("the upload helper did not answer"), err)
 }
 
 func probeExec(ctx context.Context, driver runtime.Driver, instance string, argv []string) ([]byte, runtime.ExitInfo, error) {
@@ -402,7 +427,7 @@ func probeExec(ctx context.Context, driver runtime.Driver, instance string, argv
 	var output bytes.Buffer
 	_, readErr := io.Copy(&output, io.LimitReader(session.Stdout(), 4097))
 	stderrBytes, stderrErr := io.Copy(io.Discard, io.LimitReader(session.Stderr(), 4097))
-	if output.Len() > 4096 || stderrBytes > 0 {
+	if output.Len() > 4096 || stderrBytes > 4096 {
 		cancel()
 	}
 	exit, waitErr := session.Wait(ctx)

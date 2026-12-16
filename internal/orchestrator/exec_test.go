@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,9 @@ type helperFake struct {
 	code                int
 	timedOut, cancelled bool
 	raw                 []byte
+	received            []byte // content of the last framed upload
+	uploadCode          int    // how the next framed upload ends
+	lost                int64  // how much less than that the helper reports
 	alter               func(*protocol.Status)
 	controlExit         int
 	killErr             error
@@ -74,6 +78,10 @@ func (d *helperFake) Exec(ctx context.Context, id string, request runtime.ExecRe
 	switch request.Cmd[1] {
 	case "run":
 		script = d.script
+		if command := request.Cmd[slices.Index(request.Cmd, "--")+1:]; len(command) > 1 && command[0] == helperPath && (command[1] == "put" || command[1] == "unpack") && d.code == 0 && script.Stdout == nil {
+			d.started <- request
+			return newReceiver(ctx, d, script.ExitGate), nil
+		}
 	case "status":
 		status := protocol.Status{ID: request.Cmd[3], ExitCode: d.code, TimedOut: d.timedOut, Cancelled: d.cancelled, CleanupComplete: true}
 		if d.alter != nil {

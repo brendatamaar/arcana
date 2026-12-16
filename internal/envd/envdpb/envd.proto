@@ -121,10 +121,16 @@ message WriteFileRequest {
   oneof message {
     WriteFileHeader header = 1;
     bytes chunk = 2;
+    WriteFileComplete complete = 3;
   }
 }
 
-// The first WriteFile message is the header; the rest are chunks.
+// Ends the upload. Without it the file is not written, however the stream ends.
+message WriteFileComplete {
+  uint64 size_bytes = 1;
+}
+
+// The first WriteFile message is the header, the last one is complete, the rest are chunks.
 message WriteFileHeader {
   string path = 1;
   uint64 max_bytes = 2;

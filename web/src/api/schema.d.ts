@@ -607,7 +607,7 @@ export interface components {
         Error: {
             error: {
                 /** @enum {string} */
-                code: "invalid_request" | "invalid_path" | "invalid_template" | "unauthorized" | "forbidden" | "sandbox_not_found" | "snapshot_not_found" | "file_not_found" | "key_not_found" | "sandbox_not_running" | "exec_limit_reached" | "payload_too_large" | "quota_exceeded" | "rate_limited" | "internal" | "runtime_unavailable" | "shutting_down";
+                code: "invalid_request" | "invalid_path" | "invalid_template" | "unauthorized" | "forbidden" | "sandbox_not_found" | "snapshot_not_found" | "file_not_found" | "key_not_found" | "sandbox_not_running" | "sandbox_outdated" | "exec_limit_reached" | "payload_too_large" | "quota_exceeded" | "rate_limited" | "internal" | "runtime_unavailable" | "shutting_down";
                 message: string;
                 request_id: string;
             };

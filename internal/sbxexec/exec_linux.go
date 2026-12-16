@@ -113,7 +113,7 @@ func Execute(args []string, dir string) (int, error) {
 		return 0, errors.New("expected run, kill or status")
 	}
 	switch args[0] {
-	case "write", "read", "ls", "remove", "mkdir", "stat":
+	case "put", "unpack", "read", "ls", "remove", "mkdir", "stat":
 		return fileCommand(args, os.Stdin, os.Stdout)
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)

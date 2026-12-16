@@ -16,6 +16,7 @@ class ErrorErrorCode(StrEnum):
     RUNTIME_UNAVAILABLE = "runtime_unavailable"
     SANDBOX_NOT_FOUND = "sandbox_not_found"
     SANDBOX_NOT_RUNNING = "sandbox_not_running"
+    SANDBOX_OUTDATED = "sandbox_outdated"
     SHUTTING_DOWN = "shutting_down"
     SNAPSHOT_NOT_FOUND = "snapshot_not_found"
     UNAUTHORIZED = "unauthorized"

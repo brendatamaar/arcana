@@ -1,6 +1,6 @@
 # Interrupted uploads: design
 
-Status: waiting for approval. Only the reproduction test exists.
+Status: approved on 2026-12-16 with changes, and implemented. This text includes the changes: archives without a tar end marker are accepted as before (separate issue), and `unpack` passes the archive to `/bin/tar` unopened.
 
 ## 1. What happens today
 
@@ -64,11 +64,10 @@ Creating, removing and renaming the temporary file share one lock with the SIGTE
 
 **`unpack`** extracts an archive:
 
-1. Read the frames and unzip them inside the sandbox.
-2. Pass the tar stream to the image's `/bin/tar`, with the same options as today.
-3. Succeed only if the end marker, the gzip checksum and the tar end marker were all seen, and tar succeeded.
+1. Read the frames and pass their content to the image's `/bin/tar`, with the same options as today.
+2. Succeed only if the end marker was valid and tar succeeded. A missing marker is a failure even if tar succeeded.
 
-Snapshot restore uses `unpack` too. The host still never opens an archive.
+Snapshot restore uses `unpack` too. It keeps its checksum check, and existing snapshots still restore. The host still never opens an archive.
 
 `write` is removed from the new helper, so nothing can commit without an end marker.
 
@@ -76,7 +75,8 @@ Snapshot restore uses `unpack` too. The host still never opens an archive.
 
 - For file transfers, `transfer` returns the read error instead of dropping it. Ordinary commands keep today's behaviour, because they may exit without reading stdin.
 - Success, the audit event and 204 need all of: end marker sent, helper finished with 0, sizes equal.
-- A complete upload whose client leaves before the answer may be saved. If the helper confirmed it, the audit event is recorded.
+- Nothing is sent after the request was cancelled, the limit was passed or the body failed. The size limit counts file content, not the frames.
+- A complete upload whose client leaves after the end marker was sent may be saved. The path then holds the old or the new file, always a complete one. If the helper confirmed it, the audit event is recorded.
 
 ## 6. envd
 
@@ -95,6 +95,8 @@ The two failing tests stay exactly as they are. Other envd tests and `envdprobe`
 
 An old helper does not know `put` or `unpack`. It exits with 125 before it reads any input, so the old file stays as it was. The new helper never uses 125 for these commands, so the host can tell the two cases apart.
 
+Option A was approved. `arcana doctor` starts each Firecracker image and reports an old helper.
+
 | Option | For | Against |
 |---|---|---|
 | **A. Refuse uploads with a clear error (recommended)** | Small, always safe | No uploads into those sandboxes until they are recreated (at most `max_ttl_seconds`, 24 hours by default) |
@@ -109,19 +111,19 @@ After a downgrade, an old server asks the new helper for `write`. That is refuse
 
 - An interrupted archive upload is reported as failed, but files extracted before the cut stay, as today. Extracting only after the whole archive has arrived would need room for a second copy on the sandbox disk.
 - If the writer is killed outright (out of memory, or by a process in the sandbox), the old file is safe but a temporary file can remain.
-- Requiring the tar end marker rejects archives from tools that leave it out. GNU tar accepts those today.
+- A fully sent archive whose tar data stops early without the tar end marker is still reported as a success, because GNU tar accepts it. That is tracked in its own issue.
 
 ## 9. Tests
 
 | Test | Must fail if |
 |---|---|
 | HTTP on Docker + runsc: the four cases in §1. Old file unchanged, no temporary file, no audit event | End of input commits |
-| The same for archives, with all three cases in §1 | The end marker or the tar end marker is not checked |
+| The same for archives, cut in transit | The end marker is not checked |
 | Empty file, exactly at the limit, one byte over | Wrong limit or marker handling |
 | Every cut position of a small framed upload, in the helper | Any cut commits |
 | Wrong total, oversized frame, bytes after the marker | That check is removed |
 | SIGTERM at each step: before create, during copy, before rename | The handler starts late, or the lock is removed |
-| Server process killed during an upload | Commit relies on the host staying alive |
+| Runtime connection lost during an upload, as when the server dies | Commit relies on the host staying alive |
 | Old helper: 409, old file unchanged, reads still work | Falls back to `write` |
 | envd: stream closed without `complete` | Closing the stream commits |
 | The two failing envd tests, unchanged, many times in a row | Causes 3 or 4 return |

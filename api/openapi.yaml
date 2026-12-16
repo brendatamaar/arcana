@@ -434,6 +434,7 @@ components:
                 - file_not_found
                 - key_not_found
                 - sandbox_not_running
+                - sandbox_outdated
                 - exec_limit_reached
                 - payload_too_large
                 - quota_exceeded

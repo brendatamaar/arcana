@@ -430,6 +430,9 @@ func TestFiles_RoundTripBinaryListRemoveAndMkdir(t *testing.T) {
 		}
 		rest = rest[n:]
 	}
+	if err = write.Send(completeUpload(len(payload))); err != nil {
+		t.Fatal(err)
+	}
 	response, err := write.CloseAndRecv()
 	if err != nil || response.SizeBytes != uint64(len(payload)) {
 		t.Fatalf("%v %v", response, err)
@@ -696,6 +699,57 @@ func TestWriteFile_AbandonedUploadCommitsNothingAndLeavesNoTemporary(t *testing.
 			t.Fatalf("an abandoned upload left %v behind", entries)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func completeUpload(size int) *envdpb.WriteFileRequest {
+	return &envdpb.WriteFileRequest{Message: &envdpb.WriteFileRequest_Complete{Complete: &envdpb.WriteFileComplete{SizeBytes: uint64(size)}}} // #nosec G115 -- test sizes
+}
+
+// Only a complete message with the right size, as the last one, replaces the file.
+func TestWriteFile_WithoutAValidCompleteMessageTheOldFileStays(t *testing.T) {
+	f := start(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	target := filepath.Join(f.workspace, "target")
+	header := &envdpb.WriteFileRequest{Message: &envdpb.WriteFileRequest_Header{Header: &envdpb.WriteFileHeader{Path: target}}}
+	chunk := &envdpb.WriteFileRequest{Message: &envdpb.WriteFileRequest_Chunk{Chunk: []byte("new")}}
+	for _, tc := range []struct {
+		name     string
+		messages []*envdpb.WriteFileRequest
+		want     string
+	}{
+		{"stream closed without it", []*envdpb.WriteFileRequest{header, chunk}, "old"},
+		{"nothing but a header", []*envdpb.WriteFileRequest{header}, "old"},
+		{"too small", []*envdpb.WriteFileRequest{header, chunk, completeUpload(2)}, "old"},
+		{"too large", []*envdpb.WriteFileRequest{header, chunk, completeUpload(4)}, "old"},
+		{"not the last message", []*envdpb.WriteFileRequest{header, completeUpload(0), chunk}, "old"},
+		{"second header", []*envdpb.WriteFileRequest{header, chunk, header, completeUpload(3)}, "old"},
+		{"valid", []*envdpb.WriteFileRequest{header, chunk, completeUpload(3)}, "new"},
+		{"valid and empty", []*envdpb.WriteFileRequest{header, completeUpload(0)}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			write, err := f.client.WriteFile(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, message := range tc.messages {
+				_ = write.Send(message)
+			}
+			_, err = write.CloseAndRecv()
+			if tc.want == "old" && code(err) != codes.InvalidArgument || tc.want != "old" && err != nil {
+				t.Fatal(err)
+			}
+			if data, _ := os.ReadFile(target); string(data) != tc.want { // #nosec G304 -- test-owned temporary path
+				t.Fatalf("file holds %q, want %q", data, tc.want)
+			}
+			if entries, _ := os.ReadDir(f.workspace); len(entries) != 1 {
+				t.Fatalf("left behind: %v", entries)
+			}
+		})
 	}
 }
 

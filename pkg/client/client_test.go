@@ -31,38 +31,10 @@ type helperDriver struct {
 	mu sync.Mutex
 }
 
-type (
-	inputSession struct {
-		runtime.ExecSession
-		closed chan struct{}
-		once   sync.Once
-	}
-	inputWriter struct {
-		io.WriteCloser
-		session *inputSession
-	}
-)
-
-func (w inputWriter) Close() error {
-	err := w.WriteCloser.Close()
-	w.session.once.Do(func() { close(w.session.closed) })
-	return err
-}
-func (s *inputSession) Stdin() io.WriteCloser { return inputWriter{s.ExecSession.Stdin(), s} }
-func (s *inputSession) Wait(ctx context.Context) (runtime.ExitInfo, error) {
-	select {
-	case <-s.closed:
-		return s.ExecSession.Wait(ctx)
-	case <-ctx.Done():
-		return runtime.ExitInfo{}, ctx.Err()
-	}
-}
-
 func (d *helperDriver) Exec(ctx context.Context, id string, r runtime.ExecRequest) (runtime.ExecSession, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	script := fake.Script{}
-	waitInput := false
 	if r.Cmd[1] == "status" {
 		script.Stdout, _ = json.Marshal(protocol.Status{ID: r.Cmd[3], CleanupComplete: true})
 	} else if r.Cmd[1] == "run" {
@@ -71,8 +43,8 @@ func (d *helperDriver) Exec(ctx context.Context, id string, r runtime.ExecReques
 		for i, arg := range r.Cmd {
 			if arg == "--" && i+2 < len(r.Cmd) {
 				switch r.Cmd[i+2] {
-				case "write", "-xzf":
-					waitInput = true
+				case "put", "unpack":
+					return fake.NewUpload(ctx), nil
 				case "read":
 					script.Stdout = []byte("{\"size_bytes\":3}\n\x00\xffx")
 				case "ls":
@@ -87,14 +59,7 @@ func (d *helperDriver) Exec(ctx context.Context, id string, r runtime.ExecReques
 	if err := d.QueueExec(script); err != nil {
 		return nil, err
 	}
-	session, err := d.Driver.Exec(ctx, id, r)
-	if err != nil {
-		return nil, err
-	}
-	if !waitInput {
-		return session, nil
-	}
-	return &inputSession{ExecSession: session, closed: make(chan struct{})}, nil
+	return d.Driver.Exec(ctx, id, r)
 }
 
 func fixture(t *testing.T) (*client.Client, *client.Client, *client.Client) {

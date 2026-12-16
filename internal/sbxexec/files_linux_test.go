@@ -19,11 +19,12 @@ func TestFiles_BoundedAtomicWriteBinaryReadAndSandboxSymlinks(t *testing.T) {
 	args := func(op string) []string { return []string{op, "--root", root, "--path", filename, "--max-bytes", "4"} }
 	content := []byte{'a', 0, 0xff, 'b'}
 	var output bytes.Buffer
-	code, err := fileCommand(args("write"), bytes.NewReader(content), &output)
+	code, err := fileCommand(args("put"), framed(content), &output)
 	if err != nil || code != 0 {
-		t.Fatal("write", code, err)
+		t.Fatal("put", code, err)
 	}
-	code, err = fileCommand(args("write"), bytes.NewReader([]byte("large")), &output)
+	output.Reset() // the confirmed size
+	code, err = fileCommand(args("put"), framed([]byte("large")), &output)
 	if err != nil || code != protocol.FileTooLarge {
 		t.Fatal("overflow accepted", code, err)
 	}
@@ -92,7 +93,7 @@ func TestFiles_ListDepthEntryCapAndInvalidInputs(t *testing.T) {
 			t.Fatal("depth ignored", err)
 		}
 	}
-	for _, args := range [][]string{{"read", "--root", root, "--path", "/etc/passwd"}, {"write", "--root", root, "--path", filepath.Join(root, "x"), "--max-bytes", "0"}, {"ls", "--root", root, "--path", root, "--depth", "101"}} {
+	for _, args := range [][]string{{"read", "--root", root, "--path", "/etc/passwd"}, {"put", "--root", root, "--path", filepath.Join(root, "x"), "--max-bytes", "0"}, {"ls", "--root", root, "--path", root, "--depth", "101"}} {
 		if code, err := fileCommand(args, bytes.NewReader(nil), io.Discard); err != nil || code != protocol.FileInvalid {
 			t.Fatal("invalid arguments accepted", code, err)
 		}

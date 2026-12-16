@@ -32,6 +32,12 @@ func sandboxError(err error) *apierr.Error {
 		e = apierr.NewInternal("snapshot archive failed verification")
 	case errors.Is(err, orchestrator.ErrNotRunning):
 		e = apierr.NewSandboxNotRunning("sandbox not running")
+	case errors.Is(err, orchestrator.ErrImageOutdated):
+		e = apierr.NewSandboxOutdated("this sandbox's root filesystem image is older than the server; rebuild the image, then create a new sandbox to upload files")
+	case errors.Is(err, orchestrator.ErrSandboxOutdated):
+		e = apierr.NewSandboxOutdated("this sandbox was created by an older server version; create a new sandbox to upload files")
+	case errors.Is(err, orchestrator.ErrIncomplete):
+		e = apierr.NewInvalidRequest("upload ended before it was complete")
 	case errors.Is(err, orchestrator.ErrQuota):
 		e = apierr.NewQuotaExceeded("sandbox quota exceeded")
 	case errors.Is(err, orchestrator.ErrRuntime):

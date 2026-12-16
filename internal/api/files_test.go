@@ -61,6 +61,8 @@ func (d *filesDriver) Exec(ctx context.Context, id string, r runtime.ExecRequest
 		for i, arg := range r.Cmd {
 			if arg == "--" && i+2 < len(r.Cmd) {
 				switch r.Cmd[i+2] {
+				case "put", "unpack":
+					return fake.NewUpload(ctx), nil
 				case "read":
 					script.Stdout = []byte("{\"size_bytes\":3}\n\x00\xffx")
 				case "ls":

@@ -237,6 +237,9 @@ func files(ctx context.Context, client envdpb.EnvdClient) error {
 		}
 		rest = rest[n:]
 	}
+	if err = write.Send(&envdpb.WriteFileRequest{Message: &envdpb.WriteFileRequest_Complete{Complete: &envdpb.WriteFileComplete{SizeBytes: uint64(len(payload))}}}); err != nil {
+		return err
+	}
 	if _, err = write.CloseAndRecv(); err != nil {
 		return err
 	}

@@ -9,8 +9,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/brendatamaar/arcana/internal/helper/protocol"
@@ -52,8 +54,16 @@ func fileCommand(args []string, stdin io.Reader, stdout io.Writer) (int, error) 
 		return protocol.FileInvalid, nil
 	}
 	switch args[0] {
-	case "write":
-		err = writeSandboxFile(clean, *limit, stdin)
+	case "put", "unpack":
+		receive := putSandboxFile
+		if args[0] == "unpack" {
+			receive = unpackSandboxArchive
+		}
+		var size int64
+		if size, err = receive(clean, *limit, stdin); err == nil {
+			// The upload is done; if this line gets lost the host reports a failure.
+			_ = json.NewEncoder(stdout).Encode(protocol.FileHeader{SizeBytes: size})
+		}
 	case "read":
 		err = readSandboxFile(clean, *limit, stdout)
 	case "ls":
@@ -92,33 +102,31 @@ func fileCommand(args []string, stdin io.Reader, stdout io.Writer) (int, error) 
 		return protocol.FileDenied, nil
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return protocol.FileNoSpace, nil
-	case errors.Is(err, errFileLimit):
+	case errors.Is(err, protocol.ErrFrames):
+		return protocol.FileIncomplete, nil
+	case errors.Is(err, errFileLimit), errors.Is(err, protocol.ErrFrameLimit):
 		return protocol.FileTooLarge, nil
 	default:
 		return protocol.FileInvalid, nil
 	}
 }
 
-func writeSandboxFile(filename string, limit int64, stdin io.Reader) error {
+// putSandboxFile replaces filename only after a complete upload: a valid end marker, the stated size
+// and nothing behind it. Without that the old file stays and the temporary one is removed.
+func putSandboxFile(filename string, limit int64, stdin io.Reader) (int64, error) {
 	parent := filepath.Dir(filename)
 	if err := os.MkdirAll(parent, 0o755); err != nil { // #nosec G301 G703 -- parent of a validated sandbox path
-		return err
+		return 0, err
 	}
 	var entropy [8]byte
 	if _, err := rand.Read(entropy[:]); err != nil {
-		return err
+		return 0, err
 	}
 	temporary := filepath.Join(parent, ".arcana-write-"+hex.EncodeToString(entropy[:]))
-	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 G703 -- random exclusive temporary file under validated sandbox parent
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = file.Close()
-		_ = os.Remove(temporary) // #nosec G703 -- only our sandbox-local temporary path
-	}()
-	// A caller that abandons the upload (the envd daemon, on a broken stream) sends
-	// SIGTERM; remove the temporary instead of leaving it or committing a partial file.
+	// SIGTERM only speeds up the cleanup; whether the file is replaced never depends on it. Handling
+	// starts before the temporary file exists, and the lock covers creating, renaming and removing it.
+	var state sync.Mutex
+	committed := false
 	terminated := make(chan os.Signal, 1)
 	signal.Notify(terminated, syscall.SIGTERM)
 	finished := make(chan struct{})
@@ -126,28 +134,78 @@ func writeSandboxFile(filename string, limit int64, stdin io.Reader) error {
 	go func() {
 		select {
 		case <-terminated:
-			_ = os.Remove(temporary) // #nosec G703 -- only our sandbox-local temporary path
-			os.Exit(protocol.FileInvalid)
+			state.Lock()
+			if !committed {
+				_ = os.Remove(temporary) // #nosec G703 -- only our sandbox-local temporary path
+				os.Exit(protocol.FileIncomplete)
+			}
+			state.Unlock()
 		case <-finished:
 		}
 	}()
-	n, err := io.Copy(file, io.LimitReader(stdin, limit+1))
+	state.Lock()
+	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 G703 -- random exclusive temporary file under validated sandbox parent
+	state.Unlock()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if n > limit {
-		return errFileLimit
+	defer func() {
+		_ = file.Close()
+		state.Lock()
+		defer state.Unlock()
+		if !committed {
+			_ = os.Remove(temporary) // #nosec G703 -- only our sandbox-local temporary path
+		}
+	}()
+	upload := &protocol.FrameReader{Reader: stdin, Limit: limit}
+	if _, err = io.Copy(file, upload); err != nil {
+		return 0, err
 	}
 	if err = file.Chmod(0o644); err != nil {
-		return err
+		return 0, err
 	} // #nosec G302 -- uploaded files are ordinary sandbox data, readable by sandbox tools
 	if err = file.Sync(); err != nil {
-		return err
+		return 0, err
 	}
 	if err = file.Close(); err != nil {
-		return err
+		return 0, err
 	}
-	return os.Rename(temporary, filename) // #nosec G703 -- both paths are validated sandbox-local paths
+	state.Lock()
+	defer state.Unlock()
+	if err = os.Rename(temporary, filename); err != nil { // #nosec G703 -- both paths are validated sandbox-local paths
+		return 0, err
+	}
+	committed = true
+	return upload.Total(), nil
+}
+
+// unpackSandboxArchive passes the uploaded archive to tar. Files extracted before an upload broke off
+// stay, but the result is a failure unless the upload was complete, whatever tar says.
+func unpackSandboxArchive(directory string, limit int64, stdin io.Reader) (int64, error) {
+	tar := exec.Command("/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", directory) // #nosec G204 -- fixed options, validated sandbox path
+	tar.Stdout, tar.Stderr = os.Stderr, os.Stderr
+	input, err := tar.StdinPipe()
+	if err != nil {
+		return 0, err
+	}
+	if err = tar.Start(); err != nil {
+		return 0, errors.New("tar could not start")
+	}
+	upload := &protocol.FrameReader{Reader: stdin, Limit: limit}
+	_, copyErr := io.Copy(input, upload)
+	_ = input.Close()
+	tarErr := tar.Wait()
+	if errors.Is(copyErr, protocol.ErrFrames) || errors.Is(copyErr, protocol.ErrFrameLimit) {
+		return 0, copyErr
+	}
+	if tarErr != nil {
+		return 0, errors.New("tar failed")
+	}
+	// tar may stop reading at the end of the archive; the rest of the upload must still be complete.
+	if _, err = io.Copy(io.Discard, upload); err != nil {
+		return 0, err
+	}
+	return upload.Total(), nil
 }
 
 func readSandboxFile(filename string, limit int64, stdout io.Writer) error {
