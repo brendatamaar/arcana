@@ -309,7 +309,7 @@ func TestContainerd_VolumeWorkspace(t *testing.T) {
 			if err = os.MkdirAll(orphan+"/sub", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err = d.PruneOrphans(ctx, nil); err != nil {
+			if err = d.PruneOrphans(ctx, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err = os.Stat(orphan); !os.IsNotExist(err) {

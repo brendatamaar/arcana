@@ -65,6 +65,9 @@ type Driver struct {
 	nextSession uint64
 	sessionsWG  sync.WaitGroup
 	closed      bool
+	limits      limits
+	// restartProxy is replaced by tests.
+	restartProxy func(ctx context.Context, id string, subnet netip.Prefix, allow []string) error
 }
 
 var _ runtime.Driver = (*Driver)(nil)
@@ -100,7 +103,12 @@ func New(config Config) (*Driver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("creating Docker client: %w", err)
 	}
-	return &Driver{networks: make(map[string]*networkState), client: engine, config: config, sessions: make(map[uint64]activeSession), createGate: make(chan struct{}, 1)}, nil
+	driver := &Driver{networks: make(map[string]*networkState), client: engine, config: config, sessions: make(map[uint64]activeSession), createGate: make(chan struct{}, 1), limits: defaultLimits}
+	driver.restartProxy = func(ctx context.Context, id string, subnet netip.Prefix, allow []string) error {
+		_, err := driver.startProxy(ctx, id, subnet, allow)
+		return err
+	}
+	return driver, nil
 }
 
 // Close releases client resources after all sessions have ended.
@@ -304,7 +312,9 @@ func (d *Driver) Create(ctx context.Context, spec runtime.Spec) (instance runtim
 			if !containerCreated {
 				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 				defer cancel()
-				resultErr = errors.Join(resultErr, d.removeNetwork(cleanup, spec.SandboxID))
+				// No network check here: a container of this ID can only be the one that this create
+				// made and failed to start, and nothing would try again later.
+				resultErr = errors.Join(resultErr, d.removeNetwork(cleanup, spec.SandboxID, false))
 			}
 		}()
 		options.Config.NetworkDisabled = false
@@ -376,7 +386,7 @@ func (d *Driver) Destroy(ctx context.Context, id string) error {
 	}
 	d.cancelSessions(id)
 	if d.config.Network != nil {
-		if err := d.removeNetwork(ctx, sandboxID); err != nil {
+		if err := d.removeNetwork(ctx, sandboxID, true); err != nil {
 			return err
 		}
 	}

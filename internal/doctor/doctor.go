@@ -53,6 +53,7 @@ func Run(ctx context.Context, cfg config.Config, probe Probe) Report {
 			{"kernel", "Use a Linux kernel supporting child subreapers and pidfd signalling (Linux >= 5.3 for runc), or upgrade runsc.", oci == "runc"},
 			{"cgroups", "Mount and enable cgroups v2; configure Docker to use it.", true},
 			{"docker", "Install Docker Engine >= 24 and grant access to the configured Docker socket.", true},
+			{"proxy_image", "Pull or build network.proxy_image. Sandboxes with network mode allowlist cannot start without it, and a server that already has such sandboxes refuses to start.", false},
 			{"data_dir", "Create data_dir with private permissions and grant the Arcana user write access.", true},
 			{"database", "Check data_dir permissions and back up/repair the SQLite database; migrations must complete.", true},
 			{"subnets", "Choose network.subnet_pool outside existing host routes and Docker networks.", true},

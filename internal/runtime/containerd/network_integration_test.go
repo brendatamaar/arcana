@@ -178,7 +178,7 @@ except OSError as e:
 			}
 			restarted := rig.open(t)
 			rig.driver = restarted
-			if err := restarted.PruneOrphans(ctx, map[string]bool{strings.TrimPrefix(two.ID, "sbx-"): true}); err != nil {
+			if err := restarted.PruneOrphans(ctx, map[string]bool{strings.TrimPrefix(two.ID, "sbx-"): true}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if out, _ := rig.py(t, two.ID, strings.Replace(fetch, "%q", `"http://example.com"`, 1)); out != "200" {

@@ -477,7 +477,7 @@ func TestDriver_PruneOrphansKeepsLiveNetworksWithAFreshProxyAndRemovesTheRest(t 
 	// A restart: the in-memory control tokens are gone.
 	d.networks = nil
 	proxy.policies, proxy.tokens = nil, nil
-	if err := d.PruneOrphans(ctx, map[string]bool{testSandbox: true}); err != nil {
+	if err := d.PruneOrphans(ctx, map[string]bool{testSandbox: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if slices.Contains(host.netns, "sbx-"+orphan) || slices.Contains(host.netns, "prx-"+orphan) || !slices.Contains(host.netns, "not-ours") {
@@ -511,8 +511,42 @@ func TestDriver_PruneOrphansKeepsLiveNetworksWithAFreshProxyAndRemovesTheRest(t 
 		t.Fatal("a recreated proxy needs a fresh control token")
 	}
 	// Nothing kept: everything goes.
-	if err := d.PruneOrphans(ctx, nil); err != nil || len(host.netns) != 1 || host.netns[0] != "not-ours" {
+	if err := d.PruneOrphans(ctx, nil, nil); err != nil || len(host.netns) != 1 || host.netns[0] != "not-ours" {
 		t.Fatalf("%v %v", err, host.netns)
+	}
+}
+
+// R5: the destroy of a busy sandbox is running or will be retried. Its container may still exist or be gone.
+func TestDriver_PruneOrphansSkipsABusySandbox(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		d, f, host, _ := networkDriver(t)
+		d.cfg.WorkspaceDir = t.TempDir()
+		ctx := context.Background()
+		if _, err := d.Create(ctx, allowlistSpec()); err != nil {
+			t.Fatal(err)
+		}
+		workspace := filepath.Join(d.cfg.WorkspaceDir, testSandbox)
+		if err := os.MkdirAll(workspace, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if gone {
+			if err := f.Delete(ctx, "sbx-"+testSandbox); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names, calls, created := slices.Clone(host.netns), len(host.calls), len(f.created)
+		if err := d.PruneOrphans(ctx, nil, map[string]bool{testSandbox: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(workspace); err != nil || !slices.Equal(host.netns, names) || len(host.calls) != calls || len(f.created) != created {
+			t.Fatalf("gone=%t: touched a busy sandbox: %v %v %v", gone, err, host.netns, host.calls[calls:])
+		}
+		if err := d.PruneOrphans(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(workspace); err == nil || len(host.netns) != 0 {
+			t.Fatalf("gone=%t: the orphan stayed: %v", gone, host.netns)
+		}
 	}
 }
 

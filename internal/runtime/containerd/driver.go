@@ -166,8 +166,10 @@ func (d *Driver) Destroy(ctx context.Context, id string) error {
 
 // PruneOrphans removes workspace directories no kept sandbox owns (a crash between creating the directory and
 // the container, or a destroy that died halfway). It runs before request admission, like the Docker driver's.
-func (d *Driver) PruneOrphans(ctx context.Context, keep map[string]bool) error {
-	if err := d.pruneNetworks(ctx, keep); err != nil {
+// It skips a busy sandbox completely, whose own destroy is running or will be retried: putting it into keep
+// would give it a new proxy.
+func (d *Driver) PruneOrphans(ctx context.Context, keep, busy map[string]bool) error {
+	if err := d.pruneNetworks(ctx, keep, busy); err != nil {
 		return err
 	}
 	if d.cfg.WorkspaceDir == "" {
@@ -178,7 +180,7 @@ func (d *Driver) PruneOrphans(ctx context.Context, keep map[string]bool) error {
 		return fmt.Errorf("listing workspaces: %w", err)
 	}
 	for _, id := range ids {
-		if keep[id] {
+		if keep[id] || busy[id] {
 			continue
 		}
 		if err = ctx.Err(); err != nil {

@@ -203,38 +203,68 @@ func (d *Driver) removeProxy(ctx context.Context, id string) error {
 		return errors.New("proxy ownership mismatch")
 	}
 	_, err = d.client.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
 	return err
 }
 
-func (d *Driver) removeNetwork(ctx context.Context, id string) error {
+// errInUse means a container of the sandbox still exists, so its network must stay.
+var errInUse = errors.New("a container of this sandbox still exists")
+
+// unused confirms that no container of the sandbox exists, whatever its state, apart from its proxy.
+// Docker itself protects a network only while a container on it is running: it deletes the network
+// of a stopped or created one, which then cannot start. Any error means that nothing may be deleted.
+func (d *Driver) unused(ctx context.Context, id string) error {
+	result, err := d.client.ContainerList(ctx, client.ContainerListOptions{All: true, Limit: maxManaged + 1, Filters: make(client.Filters).Add("label", "arcana.managed=true", "arcana.instance="+d.config.InstallID, "arcana.sandbox_id="+id)})
+	if err != nil {
+		return fmt.Errorf("checking for containers of the sandbox: %w", err)
+	}
+	for _, item := range result.Items {
+		if d.ownsResource(item.Labels, id) && item.Labels["arcana.sandbox_id"] == id && item.Labels["arcana.proxy"] != "true" {
+			return errInUse
+		}
+	}
+	return nil
+}
+
+// removeNetwork removes the proxy and the network of a sandbox. With check it removes neither while
+// a container of the sandbox exists, and looks again immediately before the network goes.
+func (d *Driver) removeNetwork(ctx context.Context, id string, check bool) error {
+	name := sandboxName(id) + "-net"
+	found, err := d.client.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	exists := err == nil
+	if err != nil && !errdefs.IsNotFound(err) {
+		return err
+	}
+	if exists && (!d.ownsResource(found.Network.Labels, id) || found.Network.Labels["arcana.sandbox_id"] != id) {
+		return errors.New("network ownership mismatch")
+	}
+	if exists && check {
+		if err = d.unused(ctx, id); err != nil {
+			return err
+		}
+	}
 	d.networkMu.Lock()
 	state := d.networks[id]
 	delete(d.networks, id)
 	d.networkMu.Unlock()
 	if state != nil {
-		if err := d.drainOne(ctx, state); err != nil {
+		if err = d.drainOne(ctx, state); err != nil {
 			return err
 		}
 	}
-	if err := d.removeProxy(ctx, id); err != nil {
+	if err = d.removeProxy(ctx, id); err != nil || !exists {
 		return err
 	}
-	name := sandboxName(id) + "-net"
-	found, err := d.client.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
-	if errdefs.IsNotFound(err) {
+	if check {
+		if err = d.unused(ctx, id); err != nil {
+			return err
+		}
+	}
+	if _, err = d.client.NetworkRemove(ctx, found.Network.ID, client.NetworkRemoveOptions{}); errdefs.IsNotFound(err) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if !d.ownsResource(found.Network.Labels, id) {
-		return errors.New("network ownership mismatch")
-	}
-	_, err = d.client.NetworkRemove(ctx, name, client.NetworkRemoveOptions{})
-	if errdefs.IsNotFound(err) {
-		return nil
-	}
-
 	return err
 }
 

@@ -98,6 +98,14 @@ type Invalid struct{ Field string }
 
 func (e Invalid) Error() string { return "invalid runtime field: " + e.Field }
 
+// Leftovers reports resources that a startup cleanup could not remove. They are not in use, so they
+// do not stop startup.
+type Leftovers struct{ Err error }
+
+func (e Leftovers) Error() string { return "resources not removed: " + e.Err.Error() }
+
+func (e Leftovers) Unwrap() error { return e.Err }
+
 // Unsupported means a requested runtime capability is unavailable.
 type Unsupported struct{ Feature string }
 

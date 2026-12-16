@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/auth"
-	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/store/db"
 )
 
@@ -47,78 +45,6 @@ func (s *Service) eachActive(ctx context.Context, visit func(db.Sandbox) error) 
 			return firstErr
 		}
 	}
-}
-
-// Reconcile must finish before admitting requests. Unsupervised execs fail closed.
-func (s *Service) Reconcile(ctx context.Context) error {
-	instances, err := s.driver.List(ctx)
-	if err != nil {
-		return err
-	}
-	byID := make(map[string]runtime.Instance, len(instances))
-	for _, instance := range instances {
-		byID[instance.SandboxID] = instance
-	}
-	keep := make(map[string]bool)
-	err = s.eachActive(ctx, func(row db.Sandbox) error {
-		instance, present := byID[row.ID]
-		interrupted, err := s.store.Queries.HasInterruptedWork(ctx, row.ID)
-		if err != nil {
-			return err
-		}
-		action := reconcileDecision(Phase(row.State), present && !instance.Stopped, interrupted)
-		if action == keepInstance {
-			keep[row.ID] = true
-			return nil
-		}
-		if present {
-			if err = s.driver.Destroy(ctx, instance.ID); err != nil {
-				return err
-			}
-		} else if row.ContainerID.Valid {
-			if err = s.driver.Destroy(ctx, row.ContainerID.String); err != nil {
-				return err
-			}
-		}
-		// Close records only after cleanup, before the terminal transition. A
-		// crash between these writes leaves an active row for the next retry.
-		if err = s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: s.clock.Now(), Valid: true}, SandboxID: row.ID}); err != nil {
-			return err
-		}
-		if action == resumeDestroy {
-			event := DestroyedInstance
-			if row.EndReason.String == "ttl" || row.EndReason.String == "idle" {
-				event = ExpiredInstance
-			}
-			_, err = s.transition(ctx, row, event, row.EndReason.String, "")
-		} else {
-			_, err = s.transition(ctx, row, LostInstance, "lost", "")
-		}
-		if err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("reconciling records: %w", err)
-	}
-	for _, instance := range instances {
-		if !keep[instance.SandboxID] {
-			if err = s.driver.Destroy(ctx, instance.ID); err != nil {
-				return err
-			}
-			s.audit.Record("reconcile.orphan", "", instance.SandboxID, map[string]any{"kind": "container"})
-		}
-	}
-	if err = s.pruneSnapshots(ctx); err != nil {
-		return fmt.Errorf("pruning snapshot files: %w", err)
-	}
-	if pruner, ok := s.driver.(interface {
-		PruneOrphans(context.Context, map[string]bool) error
-	}); ok {
-		return pruner.PruneOrphans(ctx, keep)
-	}
-	return nil
 }
 
 // Reap runs one full pass and waits for its destroys. The maintenance loop uses reapPass, so a

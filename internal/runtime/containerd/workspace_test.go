@@ -178,7 +178,7 @@ func TestDriver_PruneOrphansKeepsOnlyKeptWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := d.PruneOrphans(context.Background(), map[string]bool{keep: true}); err != nil {
+	if err := d.PruneOrphans(context.Background(), map[string]bool{keep: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]bool{keep: true, orphan: false, "not-a-sandbox": true} {
@@ -188,7 +188,7 @@ func TestDriver_PruneOrphansKeepsOnlyKeptWorkspaces(t *testing.T) {
 		}
 	}
 	tmpfs, _ := newDriver(t)
-	if err := tmpfs.PruneOrphans(context.Background(), nil); err != nil {
+	if err := tmpfs.PruneOrphans(context.Background(), nil, nil); err != nil {
 		t.Fatalf("a tmpfs-only driver has nothing to prune: %v", err)
 	}
 }

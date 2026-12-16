@@ -40,7 +40,11 @@ func TestReconcile_CleanupFailureRetainsRecoverableRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver.SetFailures(fake.Failures{Destroy: errors.New("daemon unavailable")})
-	if err = s.Reconcile(ctx); err == nil {
+	// Startup continues without the failed destroy, which stays visible and is retried (FR-LC-8).
+	if err = s.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.Healthy() {
 		t.Fatal("cleanup error hidden")
 	}
 	got, err := s.Get(ctx, p, row.ID)
@@ -50,6 +54,9 @@ func TestReconcile_CleanupFailureRetainsRecoverableRecord(t *testing.T) {
 	driver.SetFailures(fake.Failures{})
 	if err = s.Reconcile(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if got, err = s.Get(ctx, p, row.ID); err != nil || got.State != "destroyed" || !s.Healthy() {
+		t.Fatal(got, err, s.Healthy())
 	}
 }
 
