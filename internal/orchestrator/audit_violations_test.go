@@ -38,56 +38,6 @@ func auditFixture(t *testing.T) (*Service, *faultDriver, auth.Principal, auth.Pr
 	return New(database, driver, cfg, clock), driver, auth.Principal{ID: owner.ID}, auth.Principal{ID: other.ID}, clock
 }
 
-// V1 (INV-2, Severity: Low): Watchdog uses non-atomic s.Get in execActivity(maintenance=true).
-// When Destroy commits Destroying between s.Get and CreateExec, Watch STILL admits the scan
-// (inserts an exec row and invokes driver.Exec) after destroy was requested.
-func TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy(t *testing.T) {
-	s, driver, owner, _, clock := auditFixture(t)
-	ctx := context.Background()
-	row, err := s.Create(ctx, owner, CreateRequest{Template: "base"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Pause driver.Destroy so Destroy commits state='destroying' in SQLite while container stays alive.
-	destroyGate := make(chan struct{})
-	destroyHit := make(chan struct{}, 1)
-	driver.setDestroyFault(row.ContainerID.String, faultHang, destroyGate, destroyHit)
-
-	// Inside execActivity(maintenance=true), s.Get runs first, then s.clock.Now() runs on line 23
-	// of maintenance.go. Trigger Destroy on that exact Now() call (deterministic, zero sleeps).
-	triggered := false
-	destroyDone := make(chan error, 1)
-	clock.mu.Lock()
-	clock.onNow = func(time.Time) {
-		clock.mu.Lock()
-		if triggered {
-			clock.mu.Unlock()
-			return
-		}
-		triggered = true
-		clock.onNow = nil
-		clock.mu.Unlock()
-		go func() { destroyDone <- s.Destroy(ctx, owner, row.ID, "requested") }()
-		waitSignal(t, destroyHit, "Destroy entered driver.Destroy")
-	}
-	clock.mu.Unlock()
-
-	_ = s.Watch(ctx)
-
-	close(destroyGate)
-	_ = waitErr(t, destroyDone, "Destroy completion")
-
-	if !triggered {
-		t.Fatal("test setup error: Watchdog clock.Now hook did not fire")
-	}
-
-	// INV-2: no exec should have been admitted (recorded or launched) after destroy was requested.
-	if calls := driver.execCallCount(); calls > 0 {
-		t.Fatalf("V1 (INV-2) VIOLATED: watchdog admitted and invoked driver.Exec (%d calls) after Destroy committed 'destroying'", calls)
-	}
-}
-
 type healthChecker interface {
 	Healthy() bool
 }

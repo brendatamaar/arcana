@@ -49,6 +49,16 @@ Honest result labels used below:
 
 ## 2. Confirmed Bugs (Reproduced in Go behind `//go:build audit`)
 
+### Fix Status
+
+| Finding | Invariant | Severity | Status | PR |
+| :--- | :--- | :--- | :--- | :--- |
+| V1 | INV-2 | Low | Open (fix in progress) | — |
+| V2 | INV-3 | High | Open | — |
+| V3 | INV-3 | Medium | Open | — |
+| V4 | INV-4 | High | Open | — |
+| V5 | INV-7 | Low | Fixed | PR #3 |
+
 All five violations below are confirmed against the real Go code with deterministic, zero-sleep failing tests under `-tags=audit`.
 
 ### V1 — Watchdog Admitted After Destroy Requested (INV-2)

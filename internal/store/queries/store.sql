@@ -50,7 +50,11 @@ UPDATE sandboxes SET state = ?, container_id = ?, ended_at = ?, end_reason = ? W
 UPDATE sandboxes SET last_activity_at = MAX(last_activity_at,sqlc.arg(last_activity_at)) WHERE id = sqlc.arg(id) AND state = 'running';
 
 -- name: CreateExec :one
-INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal) VALUES (?,?,?,?,?,?,?,?) RETURNING *;
+INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal)
+SELECT sqlc.arg(id), sandboxes.id, sqlc.arg(command), sqlc.arg(is_shell), sqlc.arg(cwd), sqlc.arg(tty), sqlc.arg(started_at), sqlc.arg(internal)
+FROM sandboxes
+WHERE sandboxes.id = sqlc.arg(sandbox_id) AND sandboxes.state = 'running'
+RETURNING *;
 
 -- name: GetExec :one
 SELECT * FROM execs WHERE id = ?;

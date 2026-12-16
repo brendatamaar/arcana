@@ -387,8 +387,8 @@ func TestAudit_QuintReplay_Q2_OrdinaryAndCounterexample(t *testing.T) {
 				close(destroyGate)
 				_ = waitErr(t, destroyDone, "cleanup Destroy")
 			}
-			if tc.expectV1Admit && !admittedAfterDestroy {
-				t.Fatalf("expected V1 counterexample replay to admit watchdog after destroyCommit, but it did not")
+			if tc.expectV1Admit && admittedAfterDestroy {
+				t.Fatalf("V1 regression: watchdog was admitted after destroyCommit during Q2 counterexample replay")
 			}
 		})
 	}

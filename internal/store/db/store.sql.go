@@ -100,30 +100,34 @@ func (q *Queries) CountSnapshots(ctx context.Context, owner interface{}) (int64,
 }
 
 const createExec = `-- name: CreateExec :one
-INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal) VALUES (?,?,?,?,?,?,?,?) RETURNING id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal
+INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal)
+SELECT ?1, sandboxes.id, ?2, ?3, ?4, ?5, ?6, ?7
+FROM sandboxes
+WHERE sandboxes.id = ?8 AND sandboxes.state = 'running'
+RETURNING id, sandbox_id, command, is_shell, cwd, tty, started_at, ended_at, exit_code, timed_out, cancelled, truncated, stdout_bytes, stderr_bytes, internal
 `
 
 type CreateExecParams struct {
 	ID        string
-	SandboxID string
 	Command   string
 	IsShell   int64
 	Cwd       sql.NullString
 	Tty       int64
 	StartedAt time.Time
 	Internal  int64
+	SandboxID string
 }
 
 func (q *Queries) CreateExec(ctx context.Context, arg CreateExecParams) (Exec, error) {
 	row := q.db.QueryRowContext(ctx, createExec,
 		arg.ID,
-		arg.SandboxID,
 		arg.Command,
 		arg.IsShell,
 		arg.Cwd,
 		arg.Tty,
 		arg.StartedAt,
 		arg.Internal,
+		arg.SandboxID,
 	)
 	var i Exec
 	err := row.Scan(
