@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -285,4 +286,17 @@ func (c *hookClock) NewTimer(d time.Duration) Timer {
 	t := &auditTimer{ch: make(chan time.Time, 1), after: d}
 	c.timers = append(c.timers, t)
 	return t
+}
+
+// fireDue fires the pending timers of one interval; their loops then register new ones.
+func (c *hookClock) fireDue(after time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.timers = slices.DeleteFunc(c.timers, func(timer *auditTimer) bool {
+		if timer.after != after {
+			return false
+		}
+		timer.ch <- c.at
+		return true
+	})
 }

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -209,6 +210,33 @@ func TestReap_RecordsAllDueDestroysBeforeCallingTheRuntime(t *testing.T) {
 	if len(early) != 0 {
 		t.Fatalf("runtime called while still unrecorded: %v", early)
 	}
+}
+
+// The real maintenance loop keeps passing while a destroy hangs: a sandbox that expires later still
+// goes, and the hung call still reaches its timeout.
+func TestMaintain_HungDestroyDoesNotStopTheLoop(t *testing.T) {
+	s, driver, owner, _, clock := auditFixture(t)
+	hung := createN(t, s, owner, 1)[0]
+	hit := make(chan struct{}, 1)
+	driver.setDestroyFault(hung.ContainerID.String, faultDeaf, make(chan struct{}), hit)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Maintain(ctx, slog.New(slog.DiscardHandler)) }()
+	defer func() { cancel(); waitSignal(t, done, "maintenance loop ending") }()
+	clock.Advance(time.Minute)
+	eventually(t, "hung destroy", func() bool { clock.fireDue(time.Second); return len(hit) == 1 })
+
+	later := createN(t, s, owner, 1)[0]
+	clock.Advance(time.Minute)
+	eventually(t, "later sandbox expiring", func() bool {
+		clock.fireDue(time.Second)
+		row, err := s.Get(context.Background(), auth.Principal{Admin: true}, later.ID)
+		return err == nil && row.State == string(Expired)
+	})
+	eventually(t, "timeout being reported", func() bool {
+		clock.fireDue(time.Second)
+		return errors.Is(s.destroyFailure(), errDestroyTimeout)
+	})
 }
 
 // A call that honours its cancellation is cancelled at the timeout and tried again.
