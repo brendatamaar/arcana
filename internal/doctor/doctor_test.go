@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/brendatamaar/arcana/internal/config"
+	"github.com/brendatamaar/arcana/internal/helper/protocol"
 	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/runtime/fake"
 )
@@ -95,6 +96,35 @@ func TestProbeExec_BoundsOutputAndRejectsDiagnostics(t *testing.T) {
 		} else if err == nil {
 			t.Fatal("untrusted probe output accepted")
 		}
+	}
+}
+
+func TestUploadHelper_ReportsAnImageWithTheOldHelper(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		script fake.Script
+		want   string
+	}{
+		{"current", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.FileInvalid}}, ""},
+		{"old", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.HelperUnknown}, Stderr: []byte("unknown command")}, "scripts/build-rootfs.sh"},
+		{"missing", fake.Script{ExecError: errors.New("no such file")}, "did not answer"},
+		{"diagnostics", fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.FileInvalid}, Stderr: []byte("unexpected")}, "did not answer"},
+		{"unexpected success", fake.Script{}, "did not answer"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			driver := fake.New()
+			instance, err := driver.Create(t.Context(), runtime.Spec{SandboxID: "sbx_aaaaaaaaaaaaaaaaaaaa", Image: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = driver.QueueExec(test.script); err != nil {
+				t.Fatal(err)
+			}
+			err = uploadHelper(t.Context(), driver, instance.ID)
+			if (err == nil) != (test.want == "") || err != nil && !strings.Contains(err.Error(), test.want) {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

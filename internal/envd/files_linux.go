@@ -8,7 +8,6 @@ import (
 	"io"
 	"os/exec"
 	"strconv"
-	"syscall"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -87,50 +86,23 @@ func (s *Server) WriteFile(stream envdpb.Envd_WriteFileServer) error {
 	ctx, cancel := context.WithTimeout(stream.Context(), s.cfg.FileTimeout)
 	defer cancel()
 	// #nosec G204 -- re-running this binary's file utility with validated arguments
-	cmd := exec.CommandContext(ctx, s.cfg.Self, s.childArgs(s.fileArgs("write", path, "--max-bytes", strconv.FormatInt(limit, 10)))...)
+	cmd := exec.CommandContext(ctx, s.cfg.Self, s.childArgs(s.fileArgs("put", path, "--max-bytes", strconv.FormatInt(limit, 10)))...)
 	cmd.Dir, cmd.Env, cmd.SysProcAttr = "/", []string{}, s.sysProc()
-	// Cancellation (client disconnect or timeout) lets the writer remove its temporary
-	// file; only a writer that ignores SIGTERM for 5 seconds is killed outright.
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return status.Error(codes.Internal, "could not start the file writer")
 	}
+	// Ending its input without the end marker makes the writer discard the upload and exit. Only a
+	// writer that does not do that within 5 seconds is killed.
+	cmd.Cancel = stdin.Close
+	cmd.WaitDelay = 5 * time.Second
 	if err = cmd.Start(); err != nil {
 		return status.Error(codes.Internal, "could not start the file writer")
 	}
-	var total int64
-	var streamErr error
-	aborted := false
-	for streamErr == nil {
-		message, recvErr := stream.Recv()
-		if errors.Is(recvErr, io.EOF) {
-			break
-		}
-		if recvErr != nil {
-			streamErr, aborted = recvErr, true
-			break
-		}
-		chunk := message.GetChunk()
-		total += int64(len(chunk))
-		if len(chunk) > MaxChunkBytes {
-			streamErr, aborted = status.Error(codes.InvalidArgument, "chunk exceeds the maximum size"), true
-			break
-		}
-		// An oversized chunk is still forwarded: the writer counts limit+1 bytes itself,
-		// refuses the file and removes its temporary, so the old content survives.
-		if _, werr := stdin.Write(chunk); werr != nil && streamErr == nil {
-			streamErr, aborted = status.Error(codes.Internal, "file writer stopped early"), true
-		}
-		if total > limit && streamErr == nil {
-			streamErr = status.Error(codes.ResourceExhausted, "file exceeds the size limit")
-		}
-	}
-	if aborted {
-		// An incomplete upload must never be committed, so ask the writer to clean up
-		// instead of ending its input as if the file were whole.
-		defer abortChild(cmd)()
+	total, streamErr := receiveFile(stream, &protocol.FrameWriter{Writer: stdin}, limit)
+	if streamErr != nil {
+		kill := time.AfterFunc(cmd.WaitDelay, func() { _ = cmd.Process.Kill() })
+		defer kill.Stop()
 	}
 	_ = stdin.Close()
 	waitErr := cmd.Wait()
@@ -144,7 +116,49 @@ func (s *Server) WriteFile(stream envdpb.Envd_WriteFileServer) error {
 	if waitErr != nil {
 		return status.Error(codes.Internal, "file writer failed")
 	}
-	return stream.SendAndClose(&envdpb.WriteFileResponse{SizeBytes: uint64(total)})
+	return stream.SendAndClose(&envdpb.WriteFileResponse{SizeBytes: uint64(total)}) // #nosec G115 -- never negative
+}
+
+// receiveFile forwards the chunks of an upload. Only a complete message with the right size, as the
+// last message of the stream, makes it write the end marker.
+func receiveFile(stream envdpb.Envd_WriteFileServer, frames *protocol.FrameWriter, limit int64) (int64, error) {
+	var total int64
+	for {
+		message, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return 0, status.Error(codes.InvalidArgument, "the upload ended without a complete message")
+		}
+		if err != nil {
+			return 0, err
+		}
+		if complete := message.GetComplete(); complete != nil {
+			if complete.GetSizeBytes() != uint64(total) { // #nosec G115 -- never negative
+				return 0, status.Error(codes.InvalidArgument, "the upload does not have the stated size")
+			}
+			if _, err = stream.Recv(); err != nil && !errors.Is(err, io.EOF) {
+				return 0, err
+			} else if err == nil {
+				return 0, status.Error(codes.InvalidArgument, "the complete message must be the last one")
+			}
+			if err = frames.Finish(); err != nil {
+				return 0, status.Error(codes.Internal, "file writer stopped early")
+			}
+			return total, nil
+		}
+		if message.GetHeader() != nil {
+			return 0, status.Error(codes.InvalidArgument, "the header must be the first message only")
+		}
+		chunk := message.GetChunk()
+		if len(chunk) > MaxChunkBytes {
+			return 0, status.Error(codes.InvalidArgument, "chunk exceeds the maximum size")
+		}
+		if total += int64(len(chunk)); total > limit {
+			return 0, status.Error(codes.ResourceExhausted, "file exceeds the size limit")
+		}
+		if _, err = frames.Write(chunk); err != nil {
+			return 0, status.Error(codes.Internal, "file writer stopped early")
+		}
+	}
 }
 
 // ReadFile sends the size of the opened regular file, then exactly that many bytes.
@@ -299,12 +313,4 @@ func (s *Server) runFileOp(ctx context.Context, limit int64, args []string) ([]b
 		return nil, status.Error(codes.Internal, "file operation failed")
 	}
 	return out, fileError(exit)
-}
-
-// abortChild asks a file writer to remove its temporary file and stop. The returned
-// function disarms the forced kill that follows if it does not stop within 5 seconds.
-func abortChild(cmd *exec.Cmd) func() {
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	timer := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
-	return func() { timer.Stop() }
 }

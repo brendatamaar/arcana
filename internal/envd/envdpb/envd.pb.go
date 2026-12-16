@@ -957,6 +957,7 @@ type WriteFileRequest struct {
 	//
 	//	*WriteFileRequest_Header
 	//	*WriteFileRequest_Chunk
+	//	*WriteFileRequest_Complete
 	Message       isWriteFileRequest_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1017,6 +1018,15 @@ func (x *WriteFileRequest) GetChunk() []byte {
 	return nil
 }
 
+func (x *WriteFileRequest) GetComplete() *WriteFileComplete {
+	if x != nil {
+		if x, ok := x.Message.(*WriteFileRequest_Complete); ok {
+			return x.Complete
+		}
+	}
+	return nil
+}
+
 type isWriteFileRequest_Message interface {
 	isWriteFileRequest_Message()
 }
@@ -1029,9 +1039,59 @@ type WriteFileRequest_Chunk struct {
 	Chunk []byte `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"`
 }
 
+type WriteFileRequest_Complete struct {
+	Complete *WriteFileComplete `protobuf:"bytes,3,opt,name=complete,proto3,oneof"`
+}
+
 func (*WriteFileRequest_Header) isWriteFileRequest_Message() {}
 
 func (*WriteFileRequest_Chunk) isWriteFileRequest_Message() {}
+
+func (*WriteFileRequest_Complete) isWriteFileRequest_Message() {}
+
+type WriteFileComplete struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SizeBytes     uint64                 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteFileComplete) Reset() {
+	*x = WriteFileComplete{}
+	mi := &file_envd_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteFileComplete) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteFileComplete) ProtoMessage() {}
+
+func (x *WriteFileComplete) ProtoReflect() protoreflect.Message {
+	mi := &file_envd_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteFileComplete.ProtoReflect.Descriptor instead.
+func (*WriteFileComplete) Descriptor() ([]byte, []int) {
+	return file_envd_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *WriteFileComplete) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
 
 type WriteFileHeader struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1043,7 +1103,7 @@ type WriteFileHeader struct {
 
 func (x *WriteFileHeader) Reset() {
 	*x = WriteFileHeader{}
-	mi := &file_envd_proto_msgTypes[14]
+	mi := &file_envd_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1055,7 +1115,7 @@ func (x *WriteFileHeader) String() string {
 func (*WriteFileHeader) ProtoMessage() {}
 
 func (x *WriteFileHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[14]
+	mi := &file_envd_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1068,7 +1128,7 @@ func (x *WriteFileHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileHeader.ProtoReflect.Descriptor instead.
 func (*WriteFileHeader) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{14}
+	return file_envd_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WriteFileHeader) GetPath() string {
@@ -1094,7 +1154,7 @@ type WriteFileResponse struct {
 
 func (x *WriteFileResponse) Reset() {
 	*x = WriteFileResponse{}
-	mi := &file_envd_proto_msgTypes[15]
+	mi := &file_envd_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1106,7 +1166,7 @@ func (x *WriteFileResponse) String() string {
 func (*WriteFileResponse) ProtoMessage() {}
 
 func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[15]
+	mi := &file_envd_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1119,7 +1179,7 @@ func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileResponse.ProtoReflect.Descriptor instead.
 func (*WriteFileResponse) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{15}
+	return file_envd_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WriteFileResponse) GetSizeBytes() uint64 {
@@ -1139,7 +1199,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_envd_proto_msgTypes[16]
+	mi := &file_envd_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1151,7 +1211,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[16]
+	mi := &file_envd_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1164,7 +1224,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{16}
+	return file_envd_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReadFileRequest) GetPath() string {
@@ -1194,7 +1254,7 @@ type ReadFileResponse struct {
 
 func (x *ReadFileResponse) Reset() {
 	*x = ReadFileResponse{}
-	mi := &file_envd_proto_msgTypes[17]
+	mi := &file_envd_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1206,7 +1266,7 @@ func (x *ReadFileResponse) String() string {
 func (*ReadFileResponse) ProtoMessage() {}
 
 func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[17]
+	mi := &file_envd_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1219,7 +1279,7 @@ func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResponse.ProtoReflect.Descriptor instead.
 func (*ReadFileResponse) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{17}
+	return file_envd_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ReadFileResponse) GetMessage() isReadFileResponse_Message {
@@ -1273,7 +1333,7 @@ type ListFilesRequest struct {
 
 func (x *ListFilesRequest) Reset() {
 	*x = ListFilesRequest{}
-	mi := &file_envd_proto_msgTypes[18]
+	mi := &file_envd_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1285,7 +1345,7 @@ func (x *ListFilesRequest) String() string {
 func (*ListFilesRequest) ProtoMessage() {}
 
 func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[18]
+	mi := &file_envd_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1298,7 +1358,7 @@ func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesRequest.ProtoReflect.Descriptor instead.
 func (*ListFilesRequest) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{18}
+	return file_envd_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListFilesRequest) GetPath() string {
@@ -1329,7 +1389,7 @@ type FileEntry struct {
 
 func (x *FileEntry) Reset() {
 	*x = FileEntry{}
-	mi := &file_envd_proto_msgTypes[19]
+	mi := &file_envd_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1341,7 +1401,7 @@ func (x *FileEntry) String() string {
 func (*FileEntry) ProtoMessage() {}
 
 func (x *FileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[19]
+	mi := &file_envd_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1354,7 +1414,7 @@ func (x *FileEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEntry.ProtoReflect.Descriptor instead.
 func (*FileEntry) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{19}
+	return file_envd_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *FileEntry) GetName() string {
@@ -1408,7 +1468,7 @@ type ListFilesResponse struct {
 
 func (x *ListFilesResponse) Reset() {
 	*x = ListFilesResponse{}
-	mi := &file_envd_proto_msgTypes[20]
+	mi := &file_envd_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1420,7 +1480,7 @@ func (x *ListFilesResponse) String() string {
 func (*ListFilesResponse) ProtoMessage() {}
 
 func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[20]
+	mi := &file_envd_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1433,7 +1493,7 @@ func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesResponse.ProtoReflect.Descriptor instead.
 func (*ListFilesResponse) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{20}
+	return file_envd_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListFilesResponse) GetItems() []*FileEntry {
@@ -1453,7 +1513,7 @@ type RemoveFileRequest struct {
 
 func (x *RemoveFileRequest) Reset() {
 	*x = RemoveFileRequest{}
-	mi := &file_envd_proto_msgTypes[21]
+	mi := &file_envd_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1465,7 +1525,7 @@ func (x *RemoveFileRequest) String() string {
 func (*RemoveFileRequest) ProtoMessage() {}
 
 func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[21]
+	mi := &file_envd_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1478,7 +1538,7 @@ func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileRequest.ProtoReflect.Descriptor instead.
 func (*RemoveFileRequest) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{21}
+	return file_envd_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RemoveFileRequest) GetPath() string {
@@ -1504,7 +1564,7 @@ type RemoveFileResponse struct {
 
 func (x *RemoveFileResponse) Reset() {
 	*x = RemoveFileResponse{}
-	mi := &file_envd_proto_msgTypes[22]
+	mi := &file_envd_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1576,7 @@ func (x *RemoveFileResponse) String() string {
 func (*RemoveFileResponse) ProtoMessage() {}
 
 func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[22]
+	mi := &file_envd_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1589,7 @@ func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileResponse.ProtoReflect.Descriptor instead.
 func (*RemoveFileResponse) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{22}
+	return file_envd_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RemoveFileResponse) GetRemovedSizeBytes() int64 {
@@ -1548,7 +1608,7 @@ type MakeDirectoryRequest struct {
 
 func (x *MakeDirectoryRequest) Reset() {
 	*x = MakeDirectoryRequest{}
-	mi := &file_envd_proto_msgTypes[23]
+	mi := &file_envd_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1560,7 +1620,7 @@ func (x *MakeDirectoryRequest) String() string {
 func (*MakeDirectoryRequest) ProtoMessage() {}
 
 func (x *MakeDirectoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[23]
+	mi := &file_envd_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1573,7 +1633,7 @@ func (x *MakeDirectoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeDirectoryRequest.ProtoReflect.Descriptor instead.
 func (*MakeDirectoryRequest) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{23}
+	return file_envd_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *MakeDirectoryRequest) GetPath() string {
@@ -1591,7 +1651,7 @@ type MakeDirectoryResponse struct {
 
 func (x *MakeDirectoryResponse) Reset() {
 	*x = MakeDirectoryResponse{}
-	mi := &file_envd_proto_msgTypes[24]
+	mi := &file_envd_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1603,7 +1663,7 @@ func (x *MakeDirectoryResponse) String() string {
 func (*MakeDirectoryResponse) ProtoMessage() {}
 
 func (x *MakeDirectoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_envd_proto_msgTypes[24]
+	mi := &file_envd_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1616,7 +1676,7 @@ func (x *MakeDirectoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MakeDirectoryResponse.ProtoReflect.Descriptor instead.
 func (*MakeDirectoryResponse) Descriptor() ([]byte, []int) {
-	return file_envd_proto_rawDescGZIP(), []int{24}
+	return file_envd_proto_rawDescGZIP(), []int{25}
 }
 
 var File_envd_proto protoreflect.FileDescriptor
@@ -1679,11 +1739,15 @@ const file_envd_proto_rawDesc = "" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12.\n" +
 	"\x06signal\x18\x02 \x01(\x0e2\x16.arcana.envd.v1.SignalR\x06signal\x12!\n" +
 	"\fgrace_millis\x18\x03 \x01(\rR\vgraceMillis\"\x10\n" +
-	"\x0eSignalResponse\"p\n" +
+	"\x0eSignalResponse\"\xb1\x01\n" +
 	"\x10WriteFileRequest\x129\n" +
 	"\x06header\x18\x01 \x01(\v2\x1f.arcana.envd.v1.WriteFileHeaderH\x00R\x06header\x12\x16\n" +
-	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\t\n" +
-	"\amessage\"B\n" +
+	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunk\x12?\n" +
+	"\bcomplete\x18\x03 \x01(\v2!.arcana.envd.v1.WriteFileCompleteH\x00R\bcompleteB\t\n" +
+	"\amessage\"2\n" +
+	"\x11WriteFileComplete\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x01 \x01(\x04R\tsizeBytes\"B\n" +
 	"\x0fWriteFileHeader\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1b\n" +
 	"\tmax_bytes\x18\x02 \x01(\x04R\bmaxBytes\"2\n" +
@@ -1751,7 +1815,7 @@ func file_envd_proto_rawDescGZIP() []byte {
 }
 
 var file_envd_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_envd_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_envd_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_envd_proto_goTypes = []any{
 	(OutputStream)(0),             // 0: arcana.envd.v1.OutputStream
 	(Signal)(0),                   // 1: arcana.envd.v1.Signal
@@ -1769,53 +1833,55 @@ var file_envd_proto_goTypes = []any{
 	(*SignalRequest)(nil),         // 13: arcana.envd.v1.SignalRequest
 	(*SignalResponse)(nil),        // 14: arcana.envd.v1.SignalResponse
 	(*WriteFileRequest)(nil),      // 15: arcana.envd.v1.WriteFileRequest
-	(*WriteFileHeader)(nil),       // 16: arcana.envd.v1.WriteFileHeader
-	(*WriteFileResponse)(nil),     // 17: arcana.envd.v1.WriteFileResponse
-	(*ReadFileRequest)(nil),       // 18: arcana.envd.v1.ReadFileRequest
-	(*ReadFileResponse)(nil),      // 19: arcana.envd.v1.ReadFileResponse
-	(*ListFilesRequest)(nil),      // 20: arcana.envd.v1.ListFilesRequest
-	(*FileEntry)(nil),             // 21: arcana.envd.v1.FileEntry
-	(*ListFilesResponse)(nil),     // 22: arcana.envd.v1.ListFilesResponse
-	(*RemoveFileRequest)(nil),     // 23: arcana.envd.v1.RemoveFileRequest
-	(*RemoveFileResponse)(nil),    // 24: arcana.envd.v1.RemoveFileResponse
-	(*MakeDirectoryRequest)(nil),  // 25: arcana.envd.v1.MakeDirectoryRequest
-	(*MakeDirectoryResponse)(nil), // 26: arcana.envd.v1.MakeDirectoryResponse
-	nil,                           // 27: arcana.envd.v1.ExecStart.EnvEntry
+	(*WriteFileComplete)(nil),     // 16: arcana.envd.v1.WriteFileComplete
+	(*WriteFileHeader)(nil),       // 17: arcana.envd.v1.WriteFileHeader
+	(*WriteFileResponse)(nil),     // 18: arcana.envd.v1.WriteFileResponse
+	(*ReadFileRequest)(nil),       // 19: arcana.envd.v1.ReadFileRequest
+	(*ReadFileResponse)(nil),      // 20: arcana.envd.v1.ReadFileResponse
+	(*ListFilesRequest)(nil),      // 21: arcana.envd.v1.ListFilesRequest
+	(*FileEntry)(nil),             // 22: arcana.envd.v1.FileEntry
+	(*ListFilesResponse)(nil),     // 23: arcana.envd.v1.ListFilesResponse
+	(*RemoveFileRequest)(nil),     // 24: arcana.envd.v1.RemoveFileRequest
+	(*RemoveFileResponse)(nil),    // 25: arcana.envd.v1.RemoveFileResponse
+	(*MakeDirectoryRequest)(nil),  // 26: arcana.envd.v1.MakeDirectoryRequest
+	(*MakeDirectoryResponse)(nil), // 27: arcana.envd.v1.MakeDirectoryResponse
+	nil,                           // 28: arcana.envd.v1.ExecStart.EnvEntry
 }
 var file_envd_proto_depIdxs = []int32{
 	5,  // 0: arcana.envd.v1.ExecClientMessage.start:type_name -> arcana.envd.v1.ExecStart
 	6,  // 1: arcana.envd.v1.ExecClientMessage.stdin_close:type_name -> arcana.envd.v1.StdinClose
 	7,  // 2: arcana.envd.v1.ExecClientMessage.resize:type_name -> arcana.envd.v1.Resize
 	8,  // 3: arcana.envd.v1.ExecClientMessage.cancel:type_name -> arcana.envd.v1.Cancel
-	27, // 4: arcana.envd.v1.ExecStart.env:type_name -> arcana.envd.v1.ExecStart.EnvEntry
+	28, // 4: arcana.envd.v1.ExecStart.env:type_name -> arcana.envd.v1.ExecStart.EnvEntry
 	10, // 5: arcana.envd.v1.ExecServerMessage.started:type_name -> arcana.envd.v1.ExecStarted
 	11, // 6: arcana.envd.v1.ExecServerMessage.output:type_name -> arcana.envd.v1.ExecOutput
 	12, // 7: arcana.envd.v1.ExecServerMessage.exit:type_name -> arcana.envd.v1.ExecExit
 	0,  // 8: arcana.envd.v1.ExecOutput.stream:type_name -> arcana.envd.v1.OutputStream
 	1,  // 9: arcana.envd.v1.SignalRequest.signal:type_name -> arcana.envd.v1.Signal
-	16, // 10: arcana.envd.v1.WriteFileRequest.header:type_name -> arcana.envd.v1.WriteFileHeader
-	21, // 11: arcana.envd.v1.ListFilesResponse.items:type_name -> arcana.envd.v1.FileEntry
-	2,  // 12: arcana.envd.v1.Envd.Info:input_type -> arcana.envd.v1.InfoRequest
-	4,  // 13: arcana.envd.v1.Envd.Exec:input_type -> arcana.envd.v1.ExecClientMessage
-	13, // 14: arcana.envd.v1.Envd.Signal:input_type -> arcana.envd.v1.SignalRequest
-	15, // 15: arcana.envd.v1.Envd.WriteFile:input_type -> arcana.envd.v1.WriteFileRequest
-	18, // 16: arcana.envd.v1.Envd.ReadFile:input_type -> arcana.envd.v1.ReadFileRequest
-	20, // 17: arcana.envd.v1.Envd.ListFiles:input_type -> arcana.envd.v1.ListFilesRequest
-	23, // 18: arcana.envd.v1.Envd.RemoveFile:input_type -> arcana.envd.v1.RemoveFileRequest
-	25, // 19: arcana.envd.v1.Envd.MakeDirectory:input_type -> arcana.envd.v1.MakeDirectoryRequest
-	3,  // 20: arcana.envd.v1.Envd.Info:output_type -> arcana.envd.v1.InfoResponse
-	9,  // 21: arcana.envd.v1.Envd.Exec:output_type -> arcana.envd.v1.ExecServerMessage
-	14, // 22: arcana.envd.v1.Envd.Signal:output_type -> arcana.envd.v1.SignalResponse
-	17, // 23: arcana.envd.v1.Envd.WriteFile:output_type -> arcana.envd.v1.WriteFileResponse
-	19, // 24: arcana.envd.v1.Envd.ReadFile:output_type -> arcana.envd.v1.ReadFileResponse
-	22, // 25: arcana.envd.v1.Envd.ListFiles:output_type -> arcana.envd.v1.ListFilesResponse
-	24, // 26: arcana.envd.v1.Envd.RemoveFile:output_type -> arcana.envd.v1.RemoveFileResponse
-	26, // 27: arcana.envd.v1.Envd.MakeDirectory:output_type -> arcana.envd.v1.MakeDirectoryResponse
-	20, // [20:28] is the sub-list for method output_type
-	12, // [12:20] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	17, // 10: arcana.envd.v1.WriteFileRequest.header:type_name -> arcana.envd.v1.WriteFileHeader
+	16, // 11: arcana.envd.v1.WriteFileRequest.complete:type_name -> arcana.envd.v1.WriteFileComplete
+	22, // 12: arcana.envd.v1.ListFilesResponse.items:type_name -> arcana.envd.v1.FileEntry
+	2,  // 13: arcana.envd.v1.Envd.Info:input_type -> arcana.envd.v1.InfoRequest
+	4,  // 14: arcana.envd.v1.Envd.Exec:input_type -> arcana.envd.v1.ExecClientMessage
+	13, // 15: arcana.envd.v1.Envd.Signal:input_type -> arcana.envd.v1.SignalRequest
+	15, // 16: arcana.envd.v1.Envd.WriteFile:input_type -> arcana.envd.v1.WriteFileRequest
+	19, // 17: arcana.envd.v1.Envd.ReadFile:input_type -> arcana.envd.v1.ReadFileRequest
+	21, // 18: arcana.envd.v1.Envd.ListFiles:input_type -> arcana.envd.v1.ListFilesRequest
+	24, // 19: arcana.envd.v1.Envd.RemoveFile:input_type -> arcana.envd.v1.RemoveFileRequest
+	26, // 20: arcana.envd.v1.Envd.MakeDirectory:input_type -> arcana.envd.v1.MakeDirectoryRequest
+	3,  // 21: arcana.envd.v1.Envd.Info:output_type -> arcana.envd.v1.InfoResponse
+	9,  // 22: arcana.envd.v1.Envd.Exec:output_type -> arcana.envd.v1.ExecServerMessage
+	14, // 23: arcana.envd.v1.Envd.Signal:output_type -> arcana.envd.v1.SignalResponse
+	18, // 24: arcana.envd.v1.Envd.WriteFile:output_type -> arcana.envd.v1.WriteFileResponse
+	20, // 25: arcana.envd.v1.Envd.ReadFile:output_type -> arcana.envd.v1.ReadFileResponse
+	23, // 26: arcana.envd.v1.Envd.ListFiles:output_type -> arcana.envd.v1.ListFilesResponse
+	25, // 27: arcana.envd.v1.Envd.RemoveFile:output_type -> arcana.envd.v1.RemoveFileResponse
+	27, // 28: arcana.envd.v1.Envd.MakeDirectory:output_type -> arcana.envd.v1.MakeDirectoryResponse
+	21, // [21:29] is the sub-list for method output_type
+	13, // [13:21] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_envd_proto_init() }
@@ -1838,8 +1904,9 @@ func file_envd_proto_init() {
 	file_envd_proto_msgTypes[13].OneofWrappers = []any{
 		(*WriteFileRequest_Header)(nil),
 		(*WriteFileRequest_Chunk)(nil),
+		(*WriteFileRequest_Complete)(nil),
 	}
-	file_envd_proto_msgTypes[17].OneofWrappers = []any{
+	file_envd_proto_msgTypes[18].OneofWrappers = []any{
 		(*ReadFileResponse_SizeBytes)(nil),
 		(*ReadFileResponse_Chunk)(nil),
 	}
@@ -1849,7 +1916,7 @@ func file_envd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_envd_proto_rawDesc), len(file_envd_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

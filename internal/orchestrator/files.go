@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
-	"sync"
 
 	"github.com/brendatamaar/arcana/internal/auth"
 	"github.com/brendatamaar/arcana/internal/helper/protocol"
@@ -19,6 +19,12 @@ var (
 	ErrFileNotFound = errors.New("sandbox file not found")
 	ErrFileDenied   = errors.New("sandbox file access denied")
 	ErrFileTooLarge = errors.New("sandbox file limit exceeded")
+	// ErrIncomplete means that an upload ended early; nothing was replaced.
+	ErrIncomplete = errors.New("upload ended before it was complete")
+	// ErrSandboxOutdated means that the sandbox runs a helper from before framed uploads.
+	ErrSandboxOutdated = errors.New("sandbox helper is too old for uploads")
+	// ErrImageOutdated is ErrSandboxOutdated where the helper is part of the operator's image.
+	ErrImageOutdated = fmt.Errorf("%w: its root filesystem image needs a rebuild", ErrSandboxOutdated)
 )
 
 type (
@@ -27,26 +33,7 @@ type (
 		output io.Writer
 		limit  int64
 	}
-	countedInput struct {
-		io.Reader
-		closer  io.Closer
-		mu      sync.Mutex
-		count   int64
-		readErr error
-	}
 )
-
-func (r *countedInput) Read(data []byte) (int, error) {
-	n, err := r.Reader.Read(data)
-	r.mu.Lock()
-	r.count += int64(n)
-	if err != nil && err != io.EOF {
-		r.readErr = err
-	}
-	r.mu.Unlock()
-	return n, err
-}
-func (r *countedInput) Close() error { return r.closer.Close() }
 
 func (s *Service) filePath(value string) (string, error) {
 	clean, err := pathutil.Clean(value, s.cfg.Limits.Files.AllowedRoots)
@@ -64,27 +51,10 @@ func (s *Service) fileArgs(op, filename string, limit int64) []string {
 	return args
 }
 
-func (s *Service) fileExec(ctx context.Context, p auth.Principal, id string, argv []string, input io.ReadCloser, inputLimit int64, output io.Writer, outputLimit int64) (ExecResult, error) {
+func (s *Service) fileExec(ctx context.Context, p auth.Principal, id string, argv []string, input io.ReadCloser, output io.Writer, outputLimit int64) (ExecResult, error) {
 	data, _ := json.Marshal(argv)
 	plan := execPlan{argv: argv, cwd: "/workspace", timeout: int64(s.cfg.Limits.Exec.DefaultTimeoutSeconds), command: string(data)}
-	flow := &fileIO{output: output, limit: outputLimit}
-	var tracked *countedInput
-	if input != nil {
-		tracked = &countedInput{Reader: io.LimitReader(input, inputLimit+1), closer: input}
-		flow.input = tracked
-	}
-	result, err := s.executePlan(ctx, p, id, plan, nil, flow)
-	if tracked != nil {
-		tracked.mu.Lock()
-		count, readErr := tracked.count, tracked.readErr
-		tracked.mu.Unlock()
-		if count > inputLimit {
-			return result, ErrFileTooLarge
-		}
-		if err == nil && result.ExitCode == 0 && readErr != nil {
-			err = readErr
-		}
-	}
+	result, err := s.executePlan(ctx, p, id, plan, nil, &fileIO{input: input, output: output, limit: outputLimit})
 	if err != nil {
 		return result, err
 	}
@@ -105,30 +75,22 @@ func (s *Service) fileExec(ctx context.Context, p auth.Principal, id string, arg
 		return result, ErrFileTooLarge
 	case protocol.FileNoSpace:
 		return result, ErrQuota
+	case protocol.FileIncomplete:
+		return result, ErrIncomplete
 	default:
 		return result, ErrInvalid
 	}
 }
 
-// WriteFile streams a bounded raw body to an atomic sandbox-local helper write.
+// WriteFile streams a bounded raw body to an atomic sandbox-local helper write. If the client leaves
+// after the whole body arrived, the file is either the old or the new one, never a part of one.
 func (s *Service) WriteFile(ctx context.Context, p auth.Principal, id, filename string, input io.ReadCloser) error {
 	clean, err := s.filePath(filename)
 	if err != nil {
 		return err
 	}
-	var count *countedInput
-	if input != nil {
-		count = &countedInput{Reader: input, closer: input}
-		input = count
-	}
-	_, err = s.fileExec(ctx, p, id, s.fileArgs("write", clean, s.cfg.Limits.Files.MaxFileBytes), input, s.cfg.Limits.Files.MaxFileBytes, io.Discard, 4096)
-	if err == nil {
-		var size int64
-		if count != nil {
-			count.mu.Lock()
-			size = count.count
-			count.mu.Unlock()
-		}
+	size, saved, err := s.upload(ctx, p, id, s.fileArgs("put", clean, s.cfg.Limits.Files.MaxFileBytes), input, s.cfg.Limits.Files.MaxFileBytes)
+	if saved {
 		s.audit.Record("file.written", p.ID, id, map[string]any{"path": clean, "size_bytes": size})
 	}
 	return err
@@ -144,7 +106,7 @@ func (s *Service) ReadFile(ctx context.Context, p auth.Principal, id, filename s
 		return err
 	}
 	receiver := &fileReceiver{output: output, header: header, limit: s.cfg.Limits.Files.MaxFileBytes}
-	_, err = s.fileExec(ctx, p, id, s.fileArgs("read", clean, s.cfg.Limits.Files.MaxFileBytes), nil, 0, receiver, s.cfg.Limits.Files.MaxFileBytes+4096)
+	_, err = s.fileExec(ctx, p, id, s.fileArgs("read", clean, s.cfg.Limits.Files.MaxFileBytes), nil, receiver, s.cfg.Limits.Files.MaxFileBytes+4096)
 	if err != nil {
 		return err
 	}
@@ -162,12 +124,12 @@ func (s *Service) DeleteFile(ctx context.Context, p auth.Principal, id, filename
 		args = append(args, "--recursive")
 	}
 	if s.audit == nil {
-		_, err = s.fileExec(ctx, p, id, args, nil, 0, io.Discard, 4096)
+		_, err = s.fileExec(ctx, p, id, args, nil, io.Discard, 4096)
 		return err
 	}
 	args = append(args, "--metadata")
 	var metadata bytes.Buffer
-	_, err = s.fileExec(ctx, p, id, args, nil, 0, &metadata, 4096)
+	_, err = s.fileExec(ctx, p, id, args, nil, &metadata, 4096)
 	if err == nil {
 		var header protocol.FileHeader
 		if json.Unmarshal(metadata.Bytes(), &header) != nil {
@@ -189,7 +151,7 @@ func (s *Service) ListFiles(ctx context.Context, p auth.Principal, id, filename 
 	}
 	args := append(s.fileArgs("ls", clean, 1), "--depth", strconv.FormatInt(depth, 10))
 	var output bytes.Buffer
-	if _, err = s.fileExec(ctx, p, id, args, nil, 0, &output, protocol.MaxListBytes); err != nil {
+	if _, err = s.fileExec(ctx, p, id, args, nil, &output, protocol.MaxListBytes); err != nil {
 		return nil, err
 	}
 	var result struct {
@@ -226,23 +188,11 @@ func (s *Service) UploadArchive(ctx context.Context, p auth.Principal, id, filen
 	if err != nil {
 		return err
 	}
-	if _, err = s.fileExec(ctx, p, id, s.fileArgs("mkdir", clean, 1), nil, 0, io.Discard, 4096); err != nil {
+	if _, err = s.fileExec(ctx, p, id, s.fileArgs("mkdir", clean, 1), nil, io.Discard, 4096); err != nil {
 		return err
 	}
-	args := []string{"/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", clean}
-	var count *countedInput
-	if input != nil {
-		count = &countedInput{Reader: input, closer: input}
-		input = count
-	}
-	_, err = s.fileExec(ctx, p, id, args, input, s.cfg.Limits.Files.MaxArchiveBytes, io.Discard, 4096)
-	if err == nil {
-		var size int64
-		if count != nil {
-			count.mu.Lock()
-			size = count.count
-			count.mu.Unlock()
-		}
+	size, saved, err := s.upload(ctx, p, id, s.fileArgs("unpack", clean, s.cfg.Limits.Files.MaxArchiveBytes), input, s.cfg.Limits.Files.MaxArchiveBytes)
+	if saved {
 		s.audit.Record("archive.uploaded", p.ID, id, map[string]any{"path": clean, "size_bytes": size})
 	}
 	return err
@@ -257,11 +207,11 @@ func (s *Service) DownloadArchive(ctx context.Context, p auth.Principal, id, fil
 	if err != nil {
 		return err
 	}
-	if _, err = s.fileExec(ctx, p, id, append(s.fileArgs("stat", clean, 1), "--directory"), nil, 0, io.Discard, 4096); err != nil {
+	if _, err = s.fileExec(ctx, p, id, append(s.fileArgs("stat", clean, 1), "--directory"), nil, io.Discard, 4096); err != nil {
 		return err
 	}
 	args := []string{"/bin/tar", "-czf", "-", "-C", clean, "."}
-	_, err = s.fileExec(ctx, p, id, args, nil, 0, output, s.cfg.Limits.Files.MaxArchiveBytes)
+	_, err = s.fileExec(ctx, p, id, args, nil, output, s.cfg.Limits.Files.MaxArchiveBytes)
 	return err
 }
 

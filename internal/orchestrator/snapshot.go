@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -162,7 +163,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, p auth.Principal, sandboxI
 		}
 	}()
 	args := []string{"/bin/tar", "-czf", "-", "-C", snapshotWorkspace, "."}
-	if _, err = s.fileExec(ctx, p, sandboxID, args, nil, 0, writer, s.cfg.Limits.Files.MaxArchiveBytes); err != nil {
+	if _, err = s.fileExec(ctx, p, sandboxID, args, nil, writer, s.cfg.Limits.Files.MaxArchiveBytes); err != nil {
 		return db.Snapshot{}, err
 	}
 	if err = file.Sync(); err != nil {
@@ -320,22 +321,14 @@ func (s *Service) extractSnapshot(ctx context.Context, p auth.Principal, sandbox
 		_ = file.Close()
 		return fmt.Errorf("rewinding snapshot: %w", err)
 	}
-	args := []string{"/bin/tar", "-xzf", "-", "--no-same-owner", "--no-same-permissions", "-C", snapshotWorkspace}
-	_, err = s.fileExec(ctx, p, sandboxID, args, archiveInput{file}, s.cfg.Limits.Files.MaxArchiveBytes, io.Discard, 4096)
-	return err
-}
-
-// archiveInput lets the exec transport close the archive when the command exits while the
-// copy loop is still finishing its last read. A read after close then ends the stream; a
-// command that really needed more bytes fails on its own exit status, so nothing is hidden.
-type archiveInput struct{ *os.File }
-
-func (a archiveInput) Read(data []byte) (int, error) {
-	n, err := a.File.Read(data)
-	if errors.Is(err, os.ErrClosed) {
-		return n, io.EOF
+	defer func() { _ = file.Close() }()
+	// The target is fixed, so it does not depend on the roots the file API may use.
+	args := []string{helperPath, "unpack", "--path", snapshotWorkspace, "--max-bytes", strconv.FormatInt(s.cfg.Limits.Files.MaxArchiveBytes, 10), "--root", snapshotWorkspace}
+	received, _, err := s.upload(ctx, p, sandboxID, args, file, s.cfg.Limits.Files.MaxArchiveBytes)
+	if err == nil && received != snap.SizeBytes {
+		return ErrSnapshotCorrupt
 	}
-	return n, err
+	return err
 }
 
 // ForkFailure reports one sandbox of a fork that could not be created.

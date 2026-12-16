@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/runtime"
+	"github.com/brendatamaar/arcana/internal/runtime/runtimetest"
 )
 
 // TestRealFirecracker boots a real microVM. It skips unless /dev/kvm exists and the
@@ -59,4 +60,5 @@ func TestRealFirecracker(t *testing.T) {
 	if err != nil || exit.ExitCode != 0 || string(out) != "1000\nhello\n" {
 		t.Fatalf("%q %+v %v", out, exit, err)
 	}
+	runtimetest.CheckUploads(ctx, t, driver, instance.ID)
 }

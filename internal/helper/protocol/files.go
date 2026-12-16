@@ -9,6 +9,10 @@ const (
 	FileInvalid    = 12
 	FileTooLarge   = 13
 	FileNoSpace    = 14
+	FileIncomplete = 15
+	// HelperUnknown is how a helper answers a command it does not know. The upload commands never
+	// exit with it themselves, so for them it always means a helper older than this server.
+	HelperUnknown  = 125
 	MaxListEntries = 1000
 	MaxListBytes   = 8 * 1048576
 )

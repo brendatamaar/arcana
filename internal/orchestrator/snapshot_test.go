@@ -8,9 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/brendatamaar/arcana/internal/auth"
 	"github.com/brendatamaar/arcana/internal/helper/protocol"
@@ -259,18 +260,7 @@ func TestRestore_StreamsVerifiedArchiveAndAppliesSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	drainStarted(d)
-	// The fake exits immediately, so hold the command open until its stdin is complete,
-	// as a real tar that exits successfully has done.
-	gate := make(chan struct{})
-	d.script = fake.Script{ExitGate: gate}
-	started := make(chan runtime.ExecRequest, 1)
-	go func() {
-		defer close(gate)
-		started <- <-d.started
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && len(d.session.Input()) < len(archive); {
-			time.Sleep(time.Millisecond)
-		}
-	}()
+	d.script = fake.Script{}
 	// A ready pool member must stay unused: restores need a fresh, recorded instance.
 	s.pool["base"] = []runtime.Instance{{ID: "pooled", SandboxID: "sbx_pooled"}}
 	row, err := s.Create(ctx, p, CreateRequest{Template: "base", FromSnapshot: snap.ID})
@@ -283,11 +273,11 @@ func TestRestore_StreamsVerifiedArchiveAndAppliesSpec(t *testing.T) {
 	if row.State != "running" || row.Source != "snapshot" || row.FromSnapshotID.String != snap.ID {
 		t.Fatalf("restored sandbox metadata: %+v", row)
 	}
-	run := <-started
-	if got := strings.Join(run.Cmd[len(run.Cmd)-7:], " "); got != "/bin/tar -xzf - --no-same-owner --no-same-permissions -C /workspace" {
+	run := <-d.started
+	if got := strings.Join(run.Cmd[slices.Index(run.Cmd, "--")+1:], " "); got != helperPath+" unpack --path /workspace --max-bytes "+strconv.FormatInt(s.cfg.Limits.Files.MaxArchiveBytes, 10)+" --root /workspace" {
 		t.Fatalf("restore must extract inside the sandbox: %q", got)
 	}
-	if !bytes.Equal(d.session.Input(), archive) {
+	if !bytes.Equal(d.received, archive) {
 		t.Fatal("archive was not streamed unchanged")
 	}
 	spec, ok := d.Spec(row.ContainerID.String)

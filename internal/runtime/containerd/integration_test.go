@@ -15,6 +15,7 @@ import (
 
 	"github.com/brendatamaar/arcana/internal/ids"
 	"github.com/brendatamaar/arcana/internal/runtime"
+	"github.com/brendatamaar/arcana/internal/runtime/runtimetest"
 )
 
 // These tests need a reachable containerd. Set ARCANA_CONTAINERD_ADDRESS (its socket),
@@ -132,6 +133,8 @@ func TestContainerd_Lifecycle(t *testing.T) {
 			if _, err = session.Wait(ctx2); err != nil || !bytes.Equal(echoed, payload) {
 				t.Fatalf("stdin round trip: %d bytes, %v", len(echoed), err)
 			}
+
+			runtimetest.CheckUploads(ctx2, t, d, created.ID)
 
 			// A terminal has its size and no separate stderr.
 			tty, err := d.Exec(ctx2, created.ID, runtime.ExecRequest{Cmd: []string{"sh", "-c", "sleep 1; stty size"}, TTY: true, Cols: 100, Rows: 30})
