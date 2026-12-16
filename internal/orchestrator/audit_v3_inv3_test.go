@@ -418,3 +418,38 @@ func TestReap_RestoreBeforeItsTransferIsNotIdle(t *testing.T) {
 		t.Fatalf("stuck restore outlived its TTL: %s %q %v", got.State, got.EndReason.String, err)
 	}
 }
+
+// A restart in the middle of a restore removes the half-restored sandbox, so it can neither be used
+// nor hold off idle expiry. A finished restore survives, also one recorded before migration 00006.
+func TestReconcile_RemovesInterruptedRestore(t *testing.T) {
+	for name, tc := range map[string]struct {
+		recorded execKind
+		want     Phase
+	}{"not started": {"", Failed}, "only a scan": {watchdogExec, Failed}, "finished": {fileTransfer, Running}, "finished before 00006": {userExec, Running}} {
+		t.Run(name, func(t *testing.T) {
+			s, driver, owner, _, clock := auditFixture(t)
+			ctx := context.Background()
+			row, err := s.create(ctx, owner, CreateRequest{Template: "base", FromSnapshot: "snp_a"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.recorded != "" {
+				unfinishedExec(t, s, row.ID, tc.recorded)
+				if err = s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: clock.Now(), Valid: true}, SandboxID: row.ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = s.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get(ctx, owner, row.ID)
+			if err != nil || got.State != string(tc.want) {
+				t.Fatalf("state %s, want %s (%v)", got.State, tc.want, err)
+			}
+			instances, err := driver.List(ctx)
+			if err != nil || (len(instances) == 1) != (tc.want == Running) {
+				t.Fatalf("instances %v %v", instances, err)
+			}
+		})
+	}
+}

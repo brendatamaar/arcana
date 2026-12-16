@@ -62,11 +62,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	keep := make(map[string]bool)
 	err = s.eachActive(ctx, func(row db.Sandbox) error {
 		instance, present := byID[row.ID]
-		unfinished, err := s.store.Queries.HasUnfinishedExec(ctx, row.ID)
+		interrupted, err := s.store.Queries.HasInterruptedWork(ctx, row.ID)
 		if err != nil {
 			return err
 		}
-		action := reconcileDecision(Phase(row.State), present && !instance.Stopped, unfinished)
+		action := reconcileDecision(Phase(row.State), present && !instance.Stopped, interrupted)
 		if action == keepInstance {
 			keep[row.ID] = true
 			return nil

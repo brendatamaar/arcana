@@ -629,12 +629,16 @@ func (q *Queries) GetSnapshot(ctx context.Context, id string) (Snapshot, error) 
 	return i, err
 }
 
-const hasUnfinishedExec = `-- name: HasUnfinishedExec :one
-SELECT EXISTS(SELECT 1 FROM execs WHERE sandbox_id = ? AND ended_at IS NULL)
+const hasInterruptedWork = `-- name: HasInterruptedWork :one
+SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = ?1 AND execs.ended_at IS NULL
+UNION ALL SELECT 1 FROM sandboxes WHERE sandboxes.id = ?1 AND sandboxes.source = 'snapshot'
+ AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog'))
 `
 
-func (q *Queries) HasUnfinishedExec(ctx context.Context, sandboxID string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, hasUnfinishedExec, sandboxID)
+// For startup only. Besides an unfinished exec, a snapshot sandbox with no recorded work was cut off
+// before its restore began. Rows older than migration 00006 record that transfer as kind 'user'.
+func (q *Queries) HasInterruptedWork(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasInterruptedWork, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
