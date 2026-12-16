@@ -156,10 +156,11 @@ func (s *Service) startRowDestroy(ctx context.Context, row db.Sandbox) *destroyA
 // startInstanceDestroy destroys an instance that no row will resume. The reaper retries it until it
 // is gone, and the instance must not be used again.
 func (s *Service) startInstanceDestroy(ctx context.Context, instance runtime.Instance) *destroyAttempt {
+	now := s.clock.Now()
 	s.destroys.mu.Lock()
+	defer s.destroys.mu.Unlock()
 	s.destroys.unrecorded[instance.SandboxID] = instance.ID
-	s.destroys.mu.Unlock()
-	return s.startDestroy(ctx, instance.SandboxID, instance.ID, nil)
+	return s.startDestroyLocked(ctx, now, instance.SandboxID, instance.ID, nil)
 }
 
 // retryInstanceDestroy continues a destroy listed by unrecordedDestroys, unless it ended since then.

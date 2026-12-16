@@ -465,24 +465,25 @@ func TestPool_FailedEvictionNeverReturnsToThePool(t *testing.T) {
 // A pool member taken for a create that is then refused counts as capacity until it is gone.
 // Otherwise another create could pass the gate and exceed the limit.
 func TestPool_RefusedCreateKeepsItsMemberCounted(t *testing.T) {
-	s, _, owner, _, clock := auditFixture(t)
+	s, driver, owner, _, clock := auditFixture(t)
 	s.cfg.Limits.MaxSandboxesPerKey = 1
 	s.cfg.Templates[0].WarmPool = 1
 	createN(t, s, owner, 1)
 	if err := s.FillPool(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var seen, gateHeld bool
-	clock.onNow = func(time.Time) {
-		if !seen && len(s.unrecordedDestroys()) == 1 {
-			seen, gateHeld = true, len(s.createGate) == 1
-		}
-	}
+	member := s.pool["base"][0]
+	// Registering the member reads the clock, and is the last thing this create does that reads it.
+	var gateHeld bool
+	clock.onNow = func(time.Time) { gateHeld = len(s.createGate) == 1 }
 	if _, err := s.Create(context.Background(), owner, CreateRequest{Template: "base"}); !errors.Is(err, ErrQuota) {
 		t.Fatalf("want a quota refusal, got %v", err)
 	}
-	if !seen || !gateHeld {
-		t.Fatalf("member registered=%t while the create gate was held=%t", seen, gateHeld)
+	if !gateHeld {
+		t.Fatal("member registered after the create gate opened")
+	}
+	if n := driver.destroyCallCount(member.ID); n != 1 {
+		t.Fatalf("refused member destroyed %d times", n)
 	}
 }
 
