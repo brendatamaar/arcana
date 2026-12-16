@@ -402,6 +402,7 @@ const expireIdleSandbox = `-- name: ExpireIdleSandbox :execrows
 UPDATE sandboxes SET state = 'destroying', end_reason = 'idle'
 WHERE sandboxes.id = ?1 AND sandboxes.state = 'running' AND sandboxes.idle_timeout_seconds > 0 AND sandboxes.last_activity_at <= ?2
 AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog')
+AND (sandboxes.source <> 'snapshot' OR EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind = 'file'))
 `
 
 type ExpireIdleSandboxParams struct {
@@ -410,7 +411,8 @@ type ExpireIdleSandboxParams struct {
 }
 
 // One statement decides and records idle expiry, so activity or work that starts first always wins.
-// Any unfinished exec other than a watchdog scan is work in progress.
+// Any unfinished exec other than a watchdog scan is work in progress, and so is a restore that is
+// still checking its archive: a snapshot sandbox whose first file transfer has not been recorded yet.
 func (q *Queries) ExpireIdleSandbox(ctx context.Context, arg ExpireIdleSandboxParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, expireIdleSandbox, arg.ID, arg.IdleSince)
 	if err != nil {

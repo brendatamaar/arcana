@@ -279,6 +279,12 @@ func (s *Service) transitionWith(ctx context.Context, row db.Sandbox, event Even
 	if n != 1 {
 		return db.Sandbox{}, ErrNotRunning
 	}
+	// The idle clock starts when the sandbox becomes usable, so a slow create cannot use it up.
+	if next == Running {
+		if _, err = q.TouchSandbox(ctx, db.TouchSandboxParams{ID: row.ID, LastActivityAt: now}); err != nil {
+			return db.Sandbox{}, err
+		}
+	}
 	if err = q.RecordSandboxTransition(ctx, db.RecordSandboxTransitionParams{SandboxID: row.ID, State: string(next), At: now, Reason: endReason}); err != nil {
 		return db.Sandbox{}, err
 	}

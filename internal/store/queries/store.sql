@@ -48,10 +48,12 @@ UPDATE sandboxes SET state = ?, container_id = ?, ended_at = ?, end_reason = ? W
 
 -- name: ExpireIdleSandbox :execrows
 -- One statement decides and records idle expiry, so activity or work that starts first always wins.
--- Any unfinished exec other than a watchdog scan is work in progress.
+-- Any unfinished exec other than a watchdog scan is work in progress, and so is a restore that is
+-- still checking its archive: a snapshot sandbox whose first file transfer has not been recorded yet.
 UPDATE sandboxes SET state = 'destroying', end_reason = 'idle'
 WHERE sandboxes.id = sqlc.arg(id) AND sandboxes.state = 'running' AND sandboxes.idle_timeout_seconds > 0 AND sandboxes.last_activity_at <= sqlc.arg(idle_since)
-AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog');
+AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog')
+AND (sandboxes.source <> 'snapshot' OR EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind = 'file'));
 
 -- name: TouchSandbox :execrows
 UPDATE sandboxes SET last_activity_at = MAX(last_activity_at,sqlc.arg(last_activity_at)) WHERE id = sqlc.arg(id) AND state = 'running';

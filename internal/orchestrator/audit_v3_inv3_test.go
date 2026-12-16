@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -333,5 +334,87 @@ func TestExpireIdle_BoundaryIsExact(t *testing.T) {
 		if tc.want && err != nil || !tc.want && !errors.Is(err, ErrNotRunning) {
 			t.Fatalf("offset %v: %v", tc.offset, err)
 		}
+	}
+}
+
+// The idle clock starts when the sandbox is running, not when its slow create began.
+func TestCreate_SlowCreateDoesNotUseUpIdleTime(t *testing.T) {
+	s, driver, owner, _, clock := auditFixture(t)
+	ctx := context.Background()
+	gate, hit := make(chan struct{}), make(chan struct{}, 1)
+	driver.setCreateFault("*", faultHang, gate, hit)
+	ttl, idle := int64(600), int64(30)
+	type outcome struct {
+		row db.Sandbox
+		err error
+	}
+	created := make(chan outcome, 1)
+	go func() {
+		row, err := s.Create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl, IdleTimeoutSeconds: &idle})
+		created <- outcome{row, err}
+	}()
+	waitSignal(t, hit, "Create entered driver.Create")
+	clock.Advance(35 * time.Second)
+	close(gate)
+	result := <-created
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	for _, step := range []struct {
+		advance time.Duration
+		want    Phase
+	}{{0, Running}, {29 * time.Second, Running}, {time.Second, Expired}} {
+		clock.Advance(step.advance)
+		if err := s.Reap(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Get(ctx, owner, result.row.ID); err != nil || got.State != string(step.want) {
+			t.Fatalf("after %v: %s, want %s (%v)", step.advance, got.State, step.want, err)
+		}
+	}
+}
+
+// A restore hashes its archive before the transfer has an exec row. That time is part of the
+// transfer, but it still ends at the TTL.
+func TestReap_RestoreBeforeItsTransferIsNotIdle(t *testing.T) {
+	s, _, owner, _, clock := auditFixture(t)
+	ctx := context.Background()
+	ttl, idle := int64(120), int64(30)
+	restoring := func() db.Sandbox {
+		// create returns at the point where restore starts hashing.
+		row, err := s.create(ctx, owner, CreateRequest{Template: "base", TTLSeconds: &ttl, IdleTimeoutSeconds: &idle, FromSnapshot: "snp_a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	stuck, finished := restoring(), restoring()
+	// A scan in between must not look like the transfer.
+	unfinishedExec(t, s, stuck.ID, watchdogExec)
+	clock.Advance(35 * time.Second)
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []db.Sandbox{stuck, finished} {
+		if got, err := s.Get(ctx, owner, row.ID); err != nil || got.State != string(Running) {
+			t.Fatalf("destroyed while restoring: %s %q %v", got.State, got.EndReason.String, err)
+		}
+	}
+	unfinishedExec(t, s, finished.ID, fileTransfer)
+	if err := s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: clock.Now(), Valid: true}, SandboxID: finished.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, owner, finished.ID); err != nil || got.EndReason.String != "idle" {
+		t.Fatalf("restored sandbox never idles out: %s %q %v", got.State, got.EndReason.String, err)
+	}
+	clock.Advance(85 * time.Second)
+	if err := s.Reap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, owner, stuck.ID); err != nil || got.EndReason.String != "ttl" {
+		t.Fatalf("stuck restore outlived its TTL: %s %q %v", got.State, got.EndReason.String, err)
 	}
 }

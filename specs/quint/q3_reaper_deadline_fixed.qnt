@@ -29,7 +29,7 @@ module q3_reaper_deadline_fixed {
   var lastActivity: str -> int
   var idleSec: str -> int
   // activeUserWork is the unfinished `execs` row of kind user or file. Watchdog scans are not modelled
-  // as work because the guard ignores them.
+  // as work because the guard ignores them. A restore counts from the moment the sandbox runs.
   var activeUserWork: str -> bool
   // Ghost: when the command really ended (-1 = still running or never ran). Go then writes twice:
   // activity first, closing the row second. The reverse order violates inv3_no_false_idle_destroy.
