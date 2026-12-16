@@ -169,7 +169,7 @@ func TestReconcile_PreservesHealthyAndRemovesInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "exe_aaaaaaaaaaaaaaaaaaaa"
-	_, err = s.store.Queries.CreateExec(ctx, db.CreateExecParams{ID: id, SandboxID: interrupted.ID, Command: "[]", StartedAt: clock.Now()})
+	_, err = s.store.Queries.CreateExec(ctx, db.CreateExecParams{ID: id, SandboxID: interrupted.ID, Command: "[]", StartedAt: clock.Now(), Kind: string(userExec)})
 	if err != nil {
 		t.Fatal(err)
 	}

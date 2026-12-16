@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pressly/goose/v3"
 
 	"github.com/brendatamaar/arcana/internal/store/db"
 )
@@ -143,5 +146,55 @@ func TestQueries_ListLimitsAreBounded(t *testing.T) {
 		if int64(len(rows)) != tt.want {
 			t.Fatalf("limit %d returned %d rows, want %d", tt.limit, len(rows), tt.want)
 		}
+	}
+}
+
+func TestOpen_AddsExecKindToExistingData(t *testing.T) {
+	ctx := context.Background()
+	filename := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, old, source, goose.WithDisableGlobalRegistry(true), goose.WithLogger(goose.NopLogger()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = provider.UpTo(ctx, 6); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = old.ExecContext(ctx, `INSERT INTO api_keys(id,name,prefix,hash,created_at) VALUES ('key_a','a','p','h','2026-11-01 00:00:00 +0000 UTC');
+INSERT INTO sandboxes(id,owner_key_id,template,runtime,state,source,network_mode,created_at,expires_at,idle_timeout_seconds,last_activity_at)
+ VALUES ('sbx_a','key_a','base','runsc','running','cold','none','2026-11-01 00:00:00 +0000 UTC','2026-11-02 00:00:00 +0000 UTC',30,'2026-11-01 00:00:00 +0000 UTC');
+INSERT INTO execs(id,sandbox_id,command,is_shell,started_at,internal,exit_code) VALUES
+ ('exe_user','sbx_a','["ls"]',0,'2026-11-01 00:00:00 +0000 UTC',0,7),
+ ('exe_userdu','sbx_a','["du","-sb","/workspace"]',0,'2026-11-01 00:00:00 +0000 UTC',0,0),
+ ('exe_file','sbx_a','["/bin/tar","-czf","-","-C","/workspace","."]',0,'2026-11-01 00:00:00 +0000 UTC',1,0),
+ ('exe_watchdog','sbx_a','["du","-sb","/workspace"]',0,'2026-11-01 00:00:00 +0000 UTC',1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	for id, want := range map[string]string{"exe_user": "user", "exe_userdu": "user", "exe_file": "file", "exe_watchdog": "watchdog"} {
+		row, err := s.Queries.GetExec(ctx, id)
+		if err != nil || row.Kind != want || row.SandboxID != "sbx_a" {
+			t.Fatalf("%s: kind %q, want %q (%v)", id, row.Kind, want, err)
+		}
+	}
+	if row, err := s.Queries.GetExec(ctx, "exe_user"); err != nil || row.ExitCode.Int64 != 7 || row.Internal != 0 {
+		t.Fatalf("existing data changed: %+v %v", row, err)
+	}
+	if _, err = s.SQL.ExecContext(ctx, "UPDATE execs SET kind = 'other' WHERE id = 'exe_user'"); err == nil {
+		t.Fatal("unknown exec kind accepted")
 	}
 }

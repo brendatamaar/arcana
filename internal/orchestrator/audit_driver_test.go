@@ -3,13 +3,40 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/brendatamaar/arcana/internal/auth"
+	"github.com/brendatamaar/arcana/internal/config"
 	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/runtime/fake"
+	"github.com/brendatamaar/arcana/internal/store"
 )
+
+func auditFixture(t *testing.T) (*Service, *faultDriver, auth.Principal, auth.Principal, *hookClock) {
+	t.Helper()
+	database, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	keys := auth.New(database, auth.SystemClock{})
+	owner, _, err := keys.Create(context.Background(), "owner", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := keys.Create(context.Background(), "other", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newHookClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	driver := newFaultDriver()
+	cfg := config.Default()
+	cfg.Workspace.Backend = "volume"
+	return New(database, driver, cfg, clock), driver, auth.Principal{ID: owner.ID}, auth.Principal{ID: other.ID}, clock
+}
 
 func waitSignal(t *testing.T, ch <-chan struct{}, label string) {
 	t.Helper()

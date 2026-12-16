@@ -351,6 +351,7 @@ func storeExecParams(sandboxID, execID string) db.CreateExecParams {
 		Command:   `["echo","hi"]`,
 		Cwd:       sql.NullString{String: "/workspace", Valid: true},
 		StartedAt: time.Now().UTC(),
+		Kind:      "user",
 	}
 }
 

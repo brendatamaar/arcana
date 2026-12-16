@@ -28,7 +28,13 @@ module q3_reaper_deadline_fixed {
   var expiresAt: str -> int
   var lastActivity: str -> int
   var idleSec: str -> int
+  // activeUserWork is the unfinished `execs` row of kind user or file. Watchdog scans are not modelled
+  // as work because the guard ignores them.
   var activeUserWork: str -> bool
+  // Ghost: when the command really ended (-1 = still running or never ran). Go then writes twice:
+  // activity first, closing the row second. The reverse order violates inv3_no_false_idle_destroy.
+  var workEndedAt: str -> int
+  var endTouched: str -> bool
   var expiredAt: str -> int
   var destroyRecordedAt: str -> int
   var runtimeExists: str -> bool
@@ -67,6 +73,8 @@ module q3_reaper_deadline_fixed {
       lastActivity' = S.mapBy(_ => 0),
       idleSec' = Map("s1" -> 0, "s2" -> 1, "s3" -> 0),
       activeUserWork' = S.mapBy(_ => false),
+      workEndedAt' = S.mapBy(_ => -1),
+      endTouched' = S.mapBy(_ => false),
       expiredAt' = S.mapBy(_ => -1),
       destroyRecordedAt' = S.mapBy(_ => -1),
       runtimeExists' = S.mapBy(_ => true),
@@ -93,6 +101,8 @@ module q3_reaper_deadline_fixed {
     expiresAt' = expiresAt,
     idleSec' = idleSec,
     activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    endTouched' = endTouched,
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
     runtimeGoneAt' = runtimeGoneAt,
@@ -110,6 +120,8 @@ module q3_reaper_deadline_fixed {
     clock < expiresAt.get(s),
     not(activeUserWork.get(s)),
     activeUserWork' = activeUserWork.set(s, true),
+    workEndedAt' = workEndedAt.set(s, -1),
+    endTouched' = endTouched.set(s, false),
     lastActivity' = lastActivity.set(s, clock),
     expiredAt' = if (clock < expiresAt.get(s)) expiredAt.set(s, -1) else expiredAt,
     clock' = clock,
@@ -129,10 +141,67 @@ module q3_reaper_deadline_fixed {
     lastParams' = { sbx: s, arg: "" },
   }
 
+  // The command ends; nothing is written yet.
+  action endUserWork(s: str): bool = all {
+    activeUserWork.get(s),
+    workEndedAt.get(s) == -1,
+    workEndedAt' = workEndedAt.set(s, clock),
+    endTouched' = endTouched,
+    activeUserWork' = activeUserWork,
+    lastActivity' = lastActivity,
+    clock' = clock,
+    dbPhase' = dbPhase,
+    dbEndReason' = dbEndReason,
+    expiresAt' = expiresAt,
+    idleSec' = idleSec,
+    expiredAt' = expiredAt,
+    destroyRecordedAt' = destroyRecordedAt,
+    runtimeExists' = runtimeExists,
+    runtimeGoneAt' = runtimeGoneAt,
+    dockerBehavior' = dockerBehavior,
+    inFlightAt' = inFlightAt,
+    failingSet' = failingSet,
+    healthy' = healthy,
+    falseIdleDestroyed' = falseIdleDestroyed,
+    lastAction' = "endUserWork",
+    lastParams' = { sbx: s, arg: "" },
+  }
+
+  // First write: TouchSandbox.
+  action touchEndedWork(s: str): bool = all {
+    workEndedAt.get(s) != -1,
+    activeUserWork.get(s),
+    not(endTouched.get(s)),
+    endTouched' = endTouched.set(s, true),
+    lastActivity' = if (dbPhase.get(s) == "running") lastActivity.set(s, workEndedAt.get(s)) else lastActivity,
+    activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    clock' = clock,
+    dbPhase' = dbPhase,
+    dbEndReason' = dbEndReason,
+    expiresAt' = expiresAt,
+    idleSec' = idleSec,
+    expiredAt' = expiredAt,
+    destroyRecordedAt' = destroyRecordedAt,
+    runtimeExists' = runtimeExists,
+    runtimeGoneAt' = runtimeGoneAt,
+    dockerBehavior' = dockerBehavior,
+    inFlightAt' = inFlightAt,
+    failingSet' = failingSet,
+    healthy' = healthy,
+    falseIdleDestroyed' = falseIdleDestroyed,
+    lastAction' = "touchEndedWork",
+    lastParams' = { sbx: s, arg: "" },
+  }
+
+  // Second write: FinishExec closes the row.
   action finishUserWork(s: str): bool = all {
     activeUserWork.get(s),
+    endTouched.get(s),
     activeUserWork' = activeUserWork.set(s, false),
-    lastActivity' = if (dbPhase.get(s) == "running") lastActivity.set(s, clock) else lastActivity,
+    endTouched' = endTouched,
+    workEndedAt' = workEndedAt,
+    lastActivity' = lastActivity,
     clock' = clock,
     dbPhase' = dbPhase,
     dbEndReason' = dbEndReason,
@@ -154,7 +223,9 @@ module q3_reaper_deadline_fixed {
   // Step 1: Atomically record Destroying (guarding idle on last_activity_at AND activeUserWork).
   action reaperRecordDestroy(s: str): bool = {
     val r = computeReason(clock, expiresAt.get(s), lastActivity.get(s), idleSec.get(s), activeUserWork.get(s))
-    val isFalseIdle = r == "idle" and not(isDueIdle(clock, lastActivity.get(s), idleSec.get(s), activeUserWork.get(s)))
+    // Judged by what really happened (work running, or ended too recently), not by the guard itself.
+    val reallyWorking = activeUserWork.get(s) and workEndedAt.get(s) == -1
+    val isFalseIdle = r == "idle" and (reallyWorking or (workEndedAt.get(s) != -1 and clock < workEndedAt.get(s) + idleSec.get(s)))
     all {
       dbPhase.get(s) == "running",
       r != "",
@@ -167,6 +238,8 @@ module q3_reaper_deadline_fixed {
       lastActivity' = lastActivity,
       idleSec' = idleSec,
       activeUserWork' = activeUserWork,
+      workEndedAt' = workEndedAt,
+      endTouched' = endTouched,
       expiredAt' = expiredAt,
       runtimeExists' = runtimeExists,
       runtimeGoneAt' = runtimeGoneAt,
@@ -191,6 +264,8 @@ module q3_reaper_deadline_fixed {
     lastActivity' = lastActivity,
     idleSec' = idleSec,
     activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    endTouched' = endTouched,
     expiredAt' = expiredAt,
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
@@ -223,6 +298,8 @@ module q3_reaper_deadline_fixed {
       lastActivity' = lastActivity,
       idleSec' = idleSec,
       activeUserWork' = activeUserWork,
+      workEndedAt' = workEndedAt,
+      endTouched' = endTouched,
       expiredAt' = expiredAt,
       destroyRecordedAt' = destroyRecordedAt,
       dockerBehavior' = dockerBehavior,
@@ -247,6 +324,8 @@ module q3_reaper_deadline_fixed {
     lastActivity' = lastActivity,
     idleSec' = idleSec,
     activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    endTouched' = endTouched,
     expiredAt' = expiredAt,
     destroyRecordedAt' = destroyRecordedAt,
     dockerBehavior' = dockerBehavior,
@@ -274,6 +353,8 @@ module q3_reaper_deadline_fixed {
       lastActivity' = lastActivity,
       idleSec' = idleSec,
       activeUserWork' = activeUserWork,
+      workEndedAt' = workEndedAt,
+      endTouched' = endTouched,
       expiredAt' = expiredAt,
       destroyRecordedAt' = destroyRecordedAt,
       runtimeExists' = runtimeExists,
@@ -297,6 +378,8 @@ module q3_reaper_deadline_fixed {
     lastActivity' = lastActivity,
     idleSec' = idleSec,
     activeUserWork' = activeUserWork,
+    workEndedAt' = workEndedAt,
+    endTouched' = endTouched,
     expiredAt' = expiredAt,
     destroyRecordedAt' = destroyRecordedAt,
     runtimeExists' = runtimeExists,
@@ -341,6 +424,8 @@ module q3_reaper_deadline_fixed {
       lastActivity' = lastActivity,
       idleSec' = idleSec,
       activeUserWork' = activeUserWork,
+      workEndedAt' = workEndedAt,
+      endTouched' = endTouched,
       destroyRecordedAt' = destroyRecordedAt,
       runtimeExists' = runtimeExists,
       runtimeGoneAt' = runtimeGoneAt,
@@ -359,6 +444,8 @@ module q3_reaper_deadline_fixed {
     any {
       recordActivity(s),
       startUserWork(s),
+      endUserWork(s),
+      touchEndedWork(s),
       finishUserWork(s),
       reaperRecordDestroy(s),
       destroyStart(s),
@@ -386,8 +473,11 @@ module q3_reaper_deadline_fixed {
       )
     )
 
-  // Holds by construction: reaperRecordDestroy checks isDueIdle atomically before committing.
+  // falseIdleDestroyed uses the ghost workEndedAt, so a wrong guard or a wrong write order shows up here.
   val inv3_no_false_idle_destroy = falseIdleDestroyed == Set()
+
+  // The risky state is reachable: work has ended but its row is still open.
+  val witness_work_closing = not(S.exists(s => activeUserWork.get(s) and endTouched.get(s) and clock > lastActivity.get(s)))
 
   val inv3_health_matches_failing = healthy == (failingSet == Set())
 

@@ -46,12 +46,19 @@ SELECT count(*) FROM sandboxes WHERE state IN ('creating','running','destroying'
 -- name: UpdateSandboxState :execrows
 UPDATE sandboxes SET state = ?, container_id = ?, ended_at = ?, end_reason = ? WHERE id = ? AND state = sqlc.arg(previous_state);
 
+-- name: ExpireIdleSandbox :execrows
+-- One statement decides and records idle expiry, so activity or work that starts first always wins.
+-- Any unfinished exec other than a watchdog scan is work in progress.
+UPDATE sandboxes SET state = 'destroying', end_reason = 'idle'
+WHERE sandboxes.id = sqlc.arg(id) AND sandboxes.state = 'running' AND sandboxes.idle_timeout_seconds > 0 AND sandboxes.last_activity_at <= sqlc.arg(idle_since)
+AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.ended_at IS NULL AND execs.kind <> 'watchdog');
+
 -- name: TouchSandbox :execrows
 UPDATE sandboxes SET last_activity_at = MAX(last_activity_at,sqlc.arg(last_activity_at)) WHERE id = sqlc.arg(id) AND state = 'running';
 
 -- name: CreateExec :one
-INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal)
-SELECT sqlc.arg(id), sandboxes.id, sqlc.arg(command), sqlc.arg(is_shell), sqlc.arg(cwd), sqlc.arg(tty), sqlc.arg(started_at), sqlc.arg(internal)
+INSERT INTO execs (id,sandbox_id,command,is_shell,cwd,tty,started_at,internal,kind)
+SELECT sqlc.arg(id), sandboxes.id, sqlc.arg(command), sqlc.arg(is_shell), sqlc.arg(cwd), sqlc.arg(tty), sqlc.arg(started_at), sqlc.arg(internal), sqlc.arg(kind)
 FROM sandboxes
 WHERE sandboxes.id = sqlc.arg(sandbox_id) AND sandboxes.state = 'running'
 RETURNING *;

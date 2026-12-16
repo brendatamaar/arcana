@@ -45,6 +45,7 @@ type Exec struct {
 	StdoutBytes sql.NullInt64
 	StderrBytes sql.NullInt64
 	Internal    int64
+	Kind        string
 }
 
 type Meta struct {
