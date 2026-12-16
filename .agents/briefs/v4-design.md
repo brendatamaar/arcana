@@ -504,7 +504,7 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 | 2 | Decide per row, as today (`reconcileDecision`), **in memory only** | A database error stops startup, as today |
 | 3 | Docker only: restart the egress proxy of each sandbox that step 2 keeps. Rule below. | Rule below |
 | 4 | **Write the decisions**, then close unfinished exec records. Interrupted or missing `running` rows, and sandboxes that lost their proxy: `destroying`, reason `lost`. `creating` rows: `failed`, reason `lost`; what they left is then an orphan. `destroying` rows stay as they are, but their open exec records are closed too: an earlier start may have crashed between the two writes. `creating` rows: the exec records first, because nothing looks at a `failed` row again. | A database error stops startup, as today |
-| 5 | Start a V2 destroy for every `destroying` row (`startRowDestroy`) and every orphan container (`startInstanceDestroy`). What V2's limit refuses is started again when earlier ones end, until step 6 is over. | Never blocks |
+| 5 | Start a V2 destroy for every `destroying` row (`startRowDestroy`) and every orphan container (`startInstanceDestroy`). What V2's limit refuses is started in a next round, after every destroy of the round before has ended. If one hangs, the refused ones are `busy` and the reaper starts them. | Never blocks |
 | 6 | Wait for all of them together, at most 20 s | **Startup continues.** Unfinished ones are cancelled now; the reaper retries them and reports unhealthy. |
 | 7 | `PruneOrphans`: volumes, networks and proxies without an owner | Docker: at most 20 s in total, then startup continues. containerd: at most 60 s; an error stops startup, as today. |
 
