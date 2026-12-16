@@ -171,7 +171,7 @@ func (d *Driver) boot(ctx context.Context, v *vm, plan vmPlan) error {
 	}
 	bootCtx, cancel := context.WithTimeout(ctx, d.cfg.BootTimeout)
 	defer cancel()
-	if err = waitForFile(bootCtx, v.layout.APISock, proc, d.cfg.BootTimeout); err != nil {
+	if err = waitForAPI(bootCtx, v.layout.APISock, proc, d.cfg.BootTimeout); err != nil {
 		return err
 	}
 	if err = d.stage(bootCtx, plan, v.layout); err != nil {

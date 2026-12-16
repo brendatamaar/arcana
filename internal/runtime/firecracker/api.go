@@ -111,4 +111,4 @@ func (c *apiClient) configure(ctx context.Context, plan vmPlan, l layout) error 
 	return nil
 }
 
-var errNoAPI = errors.New("firecracker API socket did not appear")
+var errNoAPI = errors.New("firecracker API did not become ready")

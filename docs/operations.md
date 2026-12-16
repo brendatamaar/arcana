@@ -127,8 +127,9 @@ the CHANGELOG first. Run `arcana doctor` afterwards. See [install](install.md).
 
 Sandboxes keep the helper they were created with. When an upgrade changes how
 uploads work, as the release after 0.3.0 does, uploading into an older sandbox is
-refused with `409 sandbox_outdated` and nothing in it changes; commands, reads,
-listings, deletes and downloads keep working. Create a new sandbox to upload again.
+refused with `409 sandbox_outdated`. No file in it changes, but a refused archive
+upload can leave its target directory behind, empty, if it did not exist before.
+Commands, reads, listings, deletes and downloads keep working. Create a new sandbox to upload again.
 
 With the Firecracker driver the helper is part of the root filesystem image, so
 new sandboxes refuse uploads too until you rebuild every image with
