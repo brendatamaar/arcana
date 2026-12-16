@@ -769,6 +769,20 @@ A new safety property, `unowned_is_permanent`, states §2.2 directly: an ID with
 - The proxy image is assumed to declare no volumes. An anonymous volume would have no labels, and the sweep could not see it.
 - No V4 code exists, so no V4 test was run.
 
+### 8.4.1 Measured on real Docker
+
+Docker Engine 29.8.1 (API 1.56), Linux 6.8.0, `runsc`, with a throwaway script on 2026-12-16.
+
+| Assumption | Result |
+|---|---|
+| A volume that a container create brings back gets the labels of the mount | **Right.** With mount labels the volume has them; without them it has no labels. An existing volume keeps its own labels. |
+| Docker refuses to delete a volume in use | **Right** for a running, a stopped and a created container (409). It is allowed once the container is gone. |
+| Docker refuses to delete a network in use | **Partly wrong.** Refused only while a container on it is running (403). **Allowed** if the container is stopped or created but not started. That container then cannot start, because its network is missing. |
+| A container can still appear after a cancelled create | **Right.** In 120 cancelled creates, 72 containers appeared after the call had returned, up to 52 ms later. |
+| The volume comes back after a cancelled create (F7) | Not seen in 300 further tries, 108 of them cancelled in time. When the container appeared, Docker had refused to delete the volume (75 of 75). The case needs the delete to land before the daemon looks the volume up; the first row shows what happens then. |
+
+**Open, waiting for the owner:** the network row in §3.4 and row 16 in §6 rely on the third assumption.
+
 ### 8.5 Suggested order of work
 
 0. All group 1 tests, shown failing. Group 2 tests, shown failing against the simple sweep in a temporary copy.
