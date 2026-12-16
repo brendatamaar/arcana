@@ -478,17 +478,20 @@ func TestAudit_QuintReplay_Q3_V2AndV3Counterexamples(t *testing.T) {
 			}
 
 			// Verify that final state matches the counterexample's key behavior:
-			// - For V2: s1 is hung in destroying while s2 (expired) was NEVER even marked destroying!
+			// - For V2: s1 is hung in destroying while s2 (expired) was NEVER even marked destroying.
+			//   Go must no longer do that: s2 has to be recorded although s1 still hangs.
 			// - For V3: s2 was destroyed as idle even after activity.
 			if tc.name == "v2_hung_starves_other" {
 				finalPhase := itfStringMap(t, tr.States[len(tr.States)-1], "dbPhase")
+				// The counterexample ends because its reaper is stuck on s1. The real loop makes its next pass.
+				_ = svc.reapPass(ctx)
 				row1, _ := svc.Get(ctx, owner, s1.ID)
 				row2, _ := svc.Get(ctx, owner, s2.ID)
 				if row1.State != finalPhase["s1"] {
 					t.Errorf("V2 replay mismatch on s1: Go=%q, Quint=%q", row1.State, finalPhase["s1"])
 				}
-				if row2.State != finalPhase["s2"] {
-					t.Errorf("V2 replay mismatch on s2: Go=%q, Quint=%q", row2.State, finalPhase["s2"])
+				if finalPhase["s2"] != string(Running) || row2.State == string(Running) {
+					t.Errorf("V2 regression: hung s1 kept expired s2 from being recorded: Go=%q, Quint counterexample=%q", row2.State, finalPhase["s2"])
 				}
 			}
 			close(hungGate)

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix: one sandbox whose destroy hung in Docker kept every other expired sandbox alive. Expired sandboxes are now all recorded first and destroyed independently, each Docker destroy times out after 20 seconds and is retried, and a destroy continues if its caller disconnects. The new metric `arcana_healthy` is 0 while destroys keep failing. A warm-pool member whose eviction fails is no longer returned to the pool.
+
 - Fix: a sandbox could be destroyed as idle while a user command or file transfer was still running in it, or just after new activity. Running commands and transfers (snapshots included) now count as activity until they end; the workspace watchdog does not, and the TTL still always applies. Migration 00007 adds `execs.kind`.
 
 - The containerd driver supports network mode `allowlist` when `runtime.containerd.allowlist` is true: a CNI network per sandbox with no route out, and a dedicated egress proxy container, as the Docker driver does ([ADR 0010](docs/decisions/0010-containerd-allowlist-networking.md)). New keys `runtime.containerd.allowlist`, `cni_bin_dir`, `egress_subnet` and `state_dir`. It needs Arcana to run as root, the CNI plugins `bridge`, `host-local` and `static`, and the proxy image in the containerd namespace; `arcana doctor` checks all of it. ESC-15 to ESC-19 pass on it (`scripts/containerd-escape.sh`) under gVisor and runc, nested in a container; not run on a bare host, and a host with a default-deny `FORWARD` policy needs a forwarding rule for the egress bridge. Four defects found by running it for real are fixed, among them a shim that resolves container IDs by prefix.

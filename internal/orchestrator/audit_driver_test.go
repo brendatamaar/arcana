@@ -66,6 +66,8 @@ const (
 	faultFail
 	faultReplyLost
 	faultHang
+	// faultDeaf hangs like faultHang but ignores cancellation.
+	faultDeaf
 )
 
 // faultDriver wraps *fake.Driver with deterministic hang, fail, and reply-lost injection
@@ -82,6 +84,7 @@ type faultDriver struct {
 	onDestroyPre func(ctx context.Context, id string)
 	onExecPre    func(ctx context.Context, id string, req runtime.ExecRequest)
 	execCalls    int
+	destroyCalls map[string]int
 }
 
 func newFaultDriver() *faultDriver {
@@ -93,6 +96,8 @@ func newFaultDriver() *faultDriver {
 		destroyGate: make(map[string]chan struct{}),
 		createHit:   make(map[string]chan struct{}),
 		destroyHit:  make(map[string]chan struct{}),
+
+		destroyCalls: make(map[string]int),
 	}
 }
 
@@ -178,6 +183,7 @@ func (d *faultDriver) Destroy(ctx context.Context, id string) error {
 		hit = d.destroyHit["*"]
 	}
 	pre := d.onDestroyPre
+	d.destroyCalls[id]++
 	d.mu.Unlock()
 
 	if pre != nil {
@@ -205,6 +211,9 @@ func (d *faultDriver) Destroy(ctx context.Context, id string) error {
 		case <-gate:
 			return d.Driver.Destroy(ctx, id)
 		}
+	case faultDeaf:
+		<-gate
+		return d.Driver.Destroy(context.WithoutCancel(ctx), id)
 	default:
 		return d.Driver.Destroy(ctx, id)
 	}
@@ -219,6 +228,12 @@ func (d *faultDriver) Exec(ctx context.Context, id string, req runtime.ExecReque
 		pre(ctx, id, req)
 	}
 	return d.Driver.Exec(ctx, id, req)
+}
+
+func (d *faultDriver) destroyCallCount(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.destroyCalls[id]
 }
 
 func (d *faultDriver) execCallCount() int {

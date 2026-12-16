@@ -123,7 +123,7 @@ func newServeCommand() *cobra.Command {
 		if cfg.UI.Enabled {
 			keys.WithSessions(auth.SessionPolicy{TTL: time.Duration(cfg.UI.SessionTTLSeconds) * time.Second, AllowedOrigins: cfg.UI.AllowedOrigins})
 		}
-		telemetry.SetLiveSources(metrics.LiveSources{Sessions: keys.ActiveSessions, EventSubscribers: bus.Subscribers, ExecOutputSubscribers: lifecycle.TailSubscribers})
+		telemetry.SetLiveSources(metrics.LiveSources{Sessions: keys.ActiveSessions, EventSubscribers: bus.Subscribers, ExecOutputSubscribers: lifecycle.TailSubscribers, Healthy: lifecycle.Healthy})
 		if err = keys.Bootstrap(ctx, cfg.DataDir, cmd.OutOrStdout()); err != nil {
 			return err
 		}

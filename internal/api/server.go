@@ -217,7 +217,9 @@ func (s *Server) admin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// Health is public liveness.
+// Health is public liveness. The Helm liveness probe restarts Arcana on a failure, so this must not
+// depend on the runtime: a stuck Docker would become a restart loop. The arcana_healthy metric
+// reports that instead.
 func (s *Server) Health(w http.ResponseWriter, r *http.Request) {
 	s.respond(w, r, 200, map[string]string{"status": "ok"})
 }

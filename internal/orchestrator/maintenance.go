@@ -121,31 +121,63 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// Reap checks absolute TTL before idle expiry. The row it reads may be stale, so an idle expiry is
-// decided again by the statement that records it.
+// Reap runs one full pass and waits for its destroys. The maintenance loop uses reapPass, so a
+// destroy that hangs cannot delay the next pass.
 func (s *Service) Reap(ctx context.Context) error {
-	return s.eachActive(ctx, func(row db.Sandbox) error {
-		now := s.clock.Now()
-		reason := expiryReason(now, expirySnapshot{Phase(row.State), row.ExpiresAt, row.LastActivityAt, row.IdleTimeoutSeconds})
-		if row.State == string(Destroying) {
-			reason = row.EndReason.String
-		}
-		if reason == "" {
-			return nil
-		}
-		if row.State == string(Running) && reason == "idle" {
-			if _, err := s.expireIdle(ctx, row, now); errors.Is(err, ErrNotRunning) {
-				return nil
-			} else if err != nil {
-				return err
-			}
-		}
-		err := s.Destroy(ctx, auth.Principal{Admin: true}, row.ID, reason)
-		if errors.Is(err, ErrNotRunning) {
-			return nil
+	attempts, err := s.startDueDestroys(ctx)
+	return errors.Join(err, waitDestroys(ctx, attempts))
+}
+
+func (s *Service) reapPass(ctx context.Context) error {
+	_, err := s.startDueDestroys(ctx)
+	return errors.Join(err, s.destroyFailure())
+}
+
+// startDueDestroys records every due destroy before it starts any, and never waits for the runtime.
+// It also retries destroys whose last attempt failed.
+func (s *Service) startDueDestroys(ctx context.Context) ([]*destroyAttempt, error) {
+	s.cancelLateDestroys(s.clock.Now())
+	failing := s.failingDestroys()
+	var due []db.Sandbox
+	err := s.eachActive(ctx, func(row db.Sandbox) error {
+		row, err := s.recordExpiry(ctx, row)
+		if err == nil && row.State == string(Destroying) {
+			due = append(due, row)
 		}
 		return err
 	})
+	if err == nil {
+		s.forgetFailures(failing, due)
+	}
+	var attempts []*destroyAttempt
+	for _, row := range due {
+		attempts = append(attempts, s.startRowDestroy(ctx, row))
+	}
+	for sandboxID, instance := range s.unrecordedDestroys() {
+		attempts = append(attempts, s.startDestroy(ctx, sandboxID, instance, nil))
+	}
+	return attempts, err
+}
+
+// recordExpiry checks absolute TTL before idle expiry and returns the row as it is afterwards. The
+// given row may be stale, so an idle expiry is decided again by the statement that records it.
+func (s *Service) recordExpiry(ctx context.Context, row db.Sandbox) (db.Sandbox, error) {
+	now := s.clock.Now()
+	var recorded db.Sandbox
+	var err error
+	switch reason := expiryReason(now, expirySnapshot{Phase(row.State), row.ExpiresAt, row.LastActivityAt, row.IdleTimeoutSeconds}); reason {
+	case "":
+		return row, nil
+	case "idle":
+		recorded, err = s.expireIdle(ctx, row, now)
+	default:
+		recorded, err = s.transition(ctx, row, DestroyRequested, reason, "")
+	}
+	if errors.Is(err, ErrNotRunning) {
+		// Still in use, or someone else recorded a destroy first; the next pass sees which.
+		return row, nil
+	}
+	return recorded, err
 }
 
 // Watch checks volume usage sequentially, bounding scan concurrency to one.
@@ -202,7 +234,7 @@ func (s *Service) Maintain(ctx context.Context, logger *slog.Logger) {
 		defer close(watchDone)
 		s.maintenanceLoop(ctx, time.Duration(s.cfg.Workspace.CheckIntervalSeconds)*time.Second, s.Watch, logger, "workspace watchdog failed")
 	}()
-	s.maintenanceLoop(ctx, time.Second, s.Reap, logger, "reaper failed")
+	s.maintenanceLoop(ctx, time.Second, s.reapPass, logger, "reaper failed")
 	<-watchDone
 	<-poolDone
 	<-networkDone
@@ -224,10 +256,24 @@ func (s *Service) maintenanceLoop(ctx context.Context, interval time.Duration, a
 	}
 }
 
-// Shutdown preserves healthy instances unless explicitly configured otherwise.
+// Shutdown preserves healthy instances unless explicitly configured otherwise. It also ends the
+// destroys still in flight, so call it after everything that could start one has stopped.
 func (s *Service) Shutdown(ctx context.Context) error {
+	defer s.stopDestroys(ctx)
 	if !s.cfg.Server.DestroyOnShutdown {
 		return nil
 	}
-	return errors.Join(s.drainPool(ctx), s.eachActive(ctx, func(row db.Sandbox) error { return s.Destroy(ctx, auth.Principal{Admin: true}, row.ID, "shutdown") }))
+	var requested []db.Sandbox
+	err := s.eachActive(ctx, func(row db.Sandbox) error {
+		row, err := s.requestDestroy(ctx, auth.Principal{Admin: true}, row.ID, "shutdown")
+		if err == nil && !terminal(Phase(row.State)) {
+			requested = append(requested, row)
+		}
+		return err
+	})
+	attempts := make([]*destroyAttempt, 0, len(requested))
+	for _, row := range requested {
+		attempts = append(attempts, s.startRowDestroy(ctx, row))
+	}
+	return errors.Join(err, s.drainPool(ctx), waitDestroys(ctx, attempts))
 }

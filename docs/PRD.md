@@ -1058,7 +1058,7 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
 - **Rule.** After a sandbox's TTL or idle deadline passes, Arcana records the destroy request within 5 seconds, and the runtime resources are gone within 60 seconds. The 60 seconds assumes a responsive Docker. If Docker does not respond, Arcana keeps retrying and reports itself unhealthy. Recording the destroy request never waits for Docker. Several hung sandboxes cannot starve the others. A sandbox is never destroyed as idle while a user command or file transfer is running in it, or after activity that was recorded before the destroy request (FR-LC-5). A command or transfer record that never closes can hold off idle expiry only until the TTL.
 - **Why.** TTL is a promise about cost and exposure. A hung runtime call for one sandbox must not keep all the others alive.
 - **Scope.** The reaper and its destroy path. Worker counts and per-call timeouts are design details and are not part of this PRD.
-- **Status.** not met. The reaper is a single sequential loop. Each `Destroy` calls the driver with the server context and no deadline in the orchestrator, so one hung runtime call stops the loop for every other sandbox. The request is recorded before the driver call, but in the same sequential step. The idle part of the rule is met: one statement checks the last activity and the unfinished work and records the request.
+- **Status.** met. Each reaper pass records every due destroy before it starts any, and never waits for the runtime. Every sandbox has its own destroy attempt, shared by all callers, with a timeout and retries, so a hung one holds up nobody else. While destroys keep failing, the `arcana_healthy` metric is 0 and the log says so; `/v1/health` stays a pure liveness check. The idle part is decided and recorded by one statement. Proven with fault injection by `TestAudit_V2_INV3_HungDestroyStarvesOtherExpiredSandboxes`, `TestReap_RecordsAllDueDestroysBeforeCallingTheRuntime`, `TestDestroy_TimedOutCallIsRetriedAndHealthRecovers`, `TestDestroy_CallIgnoringCancellationKeepsItsSlot` and the V3 tests. Not yet tested against a paused Docker daemon.
 - **Check.** Quint for fairness and starvation (one hung destroy, many expired). Tests with fault injection on the fake driver, and a paused Docker daemon.
 
 **INV-4. No managed resource stays without an owner.**
@@ -1189,7 +1189,7 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
 |---|---|---|---|
 | INV-1 | unclear | v0.5 | Bend, Quint, tests |
 | INV-2 | met | v0.5 (keep) | Quint, tests (`TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy`, `TestAudit_V1_INV2_DestroyBetweenActivityAndCreateExec`) |
-| INV-3 | not met | v0.5 | Quint, tests |
+| INV-3 | met | v0.5 (keep) | Quint, tests |
 | INV-4 | not met | v0.5 | Quint, tests |
 | INV-5 | met | v0.5 (keep) | Bend, tests |
 | INV-6 | unclear | v0.5 (runs: v0.6) | Bend, tests |

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -121,5 +122,24 @@ func TestLifecycleEndpoints_ValidationAndQuota(t *testing.T) {
 	}
 	if got := request(handler, "POST", "/v1/sandboxes", owner, `{"template":"base"}`); got.Code != 429 || !strings.Contains(got.Body.String(), "quota_exceeded") {
 		t.Fatal("quota", got.Code, got.Body.String())
+	}
+}
+
+// The Helm liveness probe restarts Arcana when this endpoint fails, so a broken runtime must not
+// change it, nor may it reveal which sandbox is affected.
+func TestHealth_StaysLiveWhileDestroysFail(t *testing.T) {
+	driver := fake.New()
+	handler, _, owner, _ := lifecycleFixture(t, driver)
+	created := request(handler, "POST", "/v1/sandboxes", owner, `{"template":"base"}`)
+	var row gen.Sandbox
+	if err := json.Unmarshal(created.Body.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	driver.SetFailures(fake.Failures{Destroy: errors.New("daemon stuck")})
+	if got := request(handler, "DELETE", "/v1/sandboxes/"+row.Id, owner, ""); got.Code != 503 {
+		t.Fatal(got.Code, got.Body.String())
+	}
+	if got := request(handler, "GET", "/v1/health", "", ""); got.Code != 200 || strings.TrimSpace(got.Body.String()) != `{"status":"ok"}` {
+		t.Fatal(got.Code, got.Body.String())
 	}
 }

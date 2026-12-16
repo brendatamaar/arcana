@@ -74,6 +74,7 @@ type Service struct {
 	execMu      sync.Mutex
 	activeExecs map[string]int
 	snaps       snapshotState
+	destroys    destroyRegistry
 	events      *events.Bus
 	tails       *events.Tails
 }
@@ -94,7 +95,7 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), snaps: snapshotState{pendingOwner: make(map[string]int)}}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry()}
 }
 
 // Create reserves quota before starting the instance and persists every outcome.
@@ -161,7 +162,7 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	if err != nil {
 		if available {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			cleanupErr := s.driver.Destroy(cleanupCtx, pooled.ID)
+			cleanupErr := s.startInstanceDestroy(ctx, pooled).wait(cleanupCtx)
 			cancel()
 			err = errors.Join(err, cleanupErr)
 		}
@@ -183,7 +184,7 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	}
 	result, err := s.transition(finishCtx, row, Created, "", instance.ID)
 	if err != nil {
-		cleanupErr := s.driver.Destroy(finishCtx, instance.ID)
+		cleanupErr := s.startInstanceDestroy(ctx, runtime.Instance{ID: instance.ID, SandboxID: id}).wait(finishCtx)
 		return db.Sandbox{}, errors.Join(err, cleanupErr)
 	}
 	return result, nil
@@ -356,53 +357,43 @@ func (s *Service) List(ctx context.Context, p auth.Principal, request ListReques
 	return rows, nil
 }
 
-// Destroy removes a running instance; repeated calls on ended records succeed.
+// Destroy removes a running instance; repeated calls on ended records succeed. The request is
+// recorded first. If the caller stops waiting, the runtime destroy continues without it.
 func (s *Service) Destroy(ctx context.Context, p auth.Principal, id, reason string) error {
-	row, err := s.Get(ctx, p, id)
-	if err != nil {
+	row, err := s.requestDestroy(ctx, p, id, reason)
+	if err != nil || terminal(Phase(row.State)) {
 		return err
 	}
-	if terminal(Phase(row.State)) {
-		return nil
+	return s.startRowDestroy(ctx, row).wait(ctx)
+}
+
+// requestDestroy records that a sandbox must go, without touching the runtime. It returns the row
+// as destroying, or as ended if there is nothing left to do.
+func (s *Service) requestDestroy(ctx context.Context, p auth.Principal, id, reason string) (db.Sandbox, error) {
+	row, err := s.Get(ctx, p, id)
+	if err != nil {
+		return db.Sandbox{}, err
 	}
 	if row.State == string(Running) {
-		row, err = s.transition(ctx, row, DestroyRequested, reason, "")
-		if err != nil {
-			if !errors.Is(err, ErrNotRunning) {
-				return err
-			}
-			row, err = s.Get(ctx, p, id)
-			if err != nil {
-				return err
-			}
-			if terminal(Phase(row.State)) {
-				return nil
-			}
+		requested, err := s.transition(ctx, row, DestroyRequested, reason, "")
+		if errors.Is(err, ErrNotRunning) {
+			requested, err = s.Get(ctx, p, id)
 		}
+		if err != nil {
+			return db.Sandbox{}, err
+		}
+		row = requested
+	}
+	if terminal(Phase(row.State)) {
+		return row, nil
 	}
 	if row.State != string(Destroying) {
-		return ErrNotRunning
+		return db.Sandbox{}, ErrNotRunning
 	}
 	if !row.ContainerID.Valid {
-		return fmt.Errorf("%w: missing runtime handle", ErrRuntime)
+		return db.Sandbox{}, fmt.Errorf("%w: missing runtime handle", ErrRuntime)
 	}
-	if err = s.driver.Destroy(ctx, row.ContainerID.String); err != nil {
-		return fmt.Errorf("%w: destroying instance", ErrRuntime)
-	}
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	event := DestroyedInstance
-	if row.EndReason.String == "ttl" || row.EndReason.String == "idle" {
-		event = ExpiredInstance
-	}
-	_, err = s.transition(finishCtx, row, event, row.EndReason.String, "")
-	if errors.Is(err, ErrNotRunning) {
-		current, getErr := s.Get(finishCtx, p, id)
-		if getErr == nil && terminal(Phase(current.State)) {
-			return nil
-		}
-	}
-	return err
+	return row, nil
 }
 
 // Activity resets the idle clock without extending the absolute expiry.
