@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"net"
 	"os/exec"
 	"sync"
 	"time"
@@ -84,23 +84,26 @@ func (t *tailBuffer) String() string {
 	return string(t.data)
 }
 
-// waitForFile polls until path exists, the process dies, or the deadline passes.
-func waitForFile(ctx context.Context, path string, p process, timeout time.Duration) error {
+// waitForAPI waits until the VMM accepts connections on its API socket. The socket file alone does
+// not show that: bind creates it, and until the VMM calls listen every connection is refused.
+func waitForAPI(ctx context.Context, socket string, p process, timeout time.Duration) error {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	poll := time.NewTicker(10 * time.Millisecond)
 	defer poll.Stop()
 	for {
-		if _, err := os.Stat(path); err == nil {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		if err == nil {
+			_ = conn.Close()
 			return nil
 		}
 		select {
 		case <-p.Done():
-			return fmt.Errorf("VMM exited before its API socket appeared: %s", p.Tail())
+			return fmt.Errorf("VMM exited before its API was ready: %s", p.Tail())
 		case <-deadline.C:
-			return errNoAPI
+			return fmt.Errorf("%w: %w", errNoAPI, err)
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(ctx.Err(), err)
 		case <-poll.C:
 		}
 	}
