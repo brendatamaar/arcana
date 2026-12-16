@@ -476,14 +476,18 @@ func TestPool_RefusedCreateKeepsItsMemberCounted(t *testing.T) {
 	// Registering the member reads the clock, and is the last thing this create does that reads it.
 	var gateHeld bool
 	clock.onNow = func(time.Time) { gateHeld = len(s.createGate) == 1 }
+	counted := make(chan bool, 1)
+	driver.onDestroyPre = func(context.Context, string) {
+		counted <- s.unrecordedDestroys()[member.SandboxID] == member.ID
+	}
 	if _, err := s.Create(context.Background(), owner, CreateRequest{Template: "base"}); !errors.Is(err, ErrQuota) {
 		t.Fatalf("want a quota refusal, got %v", err)
 	}
 	if !gateHeld {
 		t.Fatal("member registered after the create gate opened")
 	}
-	if n := driver.destroyCallCount(member.ID); n != 1 {
-		t.Fatalf("refused member destroyed %d times", n)
+	if n := driver.destroyCallCount(member.ID); n != 1 || !<-counted {
+		t.Fatalf("refused member destroyed %d times, or not counted as capacity meanwhile", n)
 	}
 }
 
