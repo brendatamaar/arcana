@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fix: a short Docker outage could destroy idle sandboxes and their files, because Arcana's own disk check had no result. Such a check is now only recorded. A sandbox ends after 3 failed checks in a row while Docker answers, so code in it cannot break the checks to get around the disk limit. This also means that a workspace that `du` cannot measure (a directory without read permission, or more files than it can read in 10 seconds) now ends the sandbox after 3 checks; before, it was never limited.
+- Fix: a command, file transfer, archive or snapshot that is asked for while Docker cannot be reached no longer ends its sandbox. It never started, so the caller gets `503 runtime_unavailable` and can repeat it (Docker driver). One that was already running still ends the sandbox.
+- Fix: if Arcana was killed during a disk check, the next start ended that sandbox as `lost`. It now closes the check and keeps the sandbox.
 - Fix: at startup, one sandbox that Docker could not destroy kept the API closed. Startup now waits at most 20 seconds for all destroys together and retries the rest in the background. With Docker, another leftover that cannot be removed at startup is logged and removed while the server runs.
 - Fix: at startup, a missing proxy image or another problem that all egress proxies share could leave running sandboxes without their proxy. Arcana now checks `network.proxy_image` before it replaces any proxy, tries each one twice, and refuses to start, without ending a sandbox, when none works or when Docker stops answering meanwhile. A proxy that fails on its own ends only its sandbox. **Upgrade note:** pull the new proxy image into Docker before you restart (docs/operations.md, docs/kubernetes.md). `arcana doctor` reports a missing image.
 - Fix: Docker deletes the network of a container that is stopped or not started yet. Arcana now checks for such a container itself and keeps the network until the container is gone.

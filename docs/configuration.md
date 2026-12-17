@@ -98,7 +98,7 @@ a configuration that makes `allowlist` the default or gives a template a `networ
 | Key | Default | Meaning |
 |---|---|---|
 | `workspace.backend` | `volume` | `volume` (named volume, quota polled; bursts can exceed it) or `tmpfs` (hard size limit, uses RAM). |
-| `workspace.check_interval_seconds` | `15` | Quota polling interval for `volume`. |
+| `workspace.check_interval_seconds` | `15` | Quota polling interval for `volume`. A check runs `du` for at most 10 seconds. After 3 failed checks in a row while Docker answers, the sandbox is destroyed, so a workspace must be readable and small enough to scan in that time (here 200,000 files took 5.5 seconds). |
 
 ## Network
 

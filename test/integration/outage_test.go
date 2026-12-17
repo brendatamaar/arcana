@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -325,6 +326,43 @@ func TestOutage_RequestsThatNeverStart(t *testing.T) {
 			t.Errorf("%s: the workspace has %q", request.name, output)
 		}
 		p.call(http.StatusNoContent, "DELETE", "/sandboxes/"+id, "")
+	}
+}
+
+// A server that is killed during a disk check must not end the sandbox at its next start.
+func TestOutage_KilledDuringDiskCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	p, docker := outageServer(t, ctx, 2)
+	idle := p.marked(1)[0]
+	p.checked([]string{idle})
+	checking := docker.during(func(r *http.Request, path string) bool {
+		return r.Method == "POST" && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/start")
+	}, func() { time.Sleep(5 * time.Second) }) // longer than the server lives
+	<-checking
+	p.end(p.exited, syscall.SIGKILL)
+	open := func(id, kind string) bool {
+		return slices.ContainsFunc(p.execs(id), func(row db.Exec) bool { return row.Kind == kind && !row.EndedAt.Valid })
+	}
+	if !open(idle, "watchdog") {
+		t.Fatal("fixture: no open disk check")
+	}
+	docker.set(func(http.ResponseWriter, *http.Request, string) bool { return false })
+	p.exited = p.start(p.binary)
+	p.kept(idle)
+	if open(idle, "watchdog") {
+		t.Fatal("the disk check is still open")
+	}
+
+	// The same with a command of the user: the sandbox ends.
+	go func() {
+		_, _, _ = p.request("POST", "/sandboxes/"+idle+"/exec", strings.NewReader(`{"cmd":["sleep","60"]}`))
+	}()
+	p.within(20*time.Second, "the command", func() bool { return open(idle, "user") })
+	p.end(p.exited, syscall.SIGKILL)
+	p.exited = p.start(p.binary)
+	if row := p.row(idle); row.State == "running" || row.EndReason.String != "lost" {
+		t.Fatal("kept with interrupted work:", row.State, row.EndReason.String)
 	}
 }
 

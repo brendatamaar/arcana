@@ -13,6 +13,7 @@ import (
 	"github.com/brendatamaar/arcana/internal/auth"
 	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/runtime/fake"
+	"github.com/brendatamaar/arcana/internal/store/db"
 )
 
 var errNoDocker = runtime.NotStarted{Err: errors.New("cannot connect")}
@@ -223,5 +224,47 @@ func TestNotStarted_AtTheDeadline(t *testing.T) {
 		if got, err := s.Get(context.Background(), p, row.ID); err != nil || got.State != string(Running) {
 			t.Fatal(got.State, got.EndReason.String, err)
 		}
+	}
+}
+
+// Startup: an open disk check is closed and keeps the sandbox, any other open work ends it.
+func TestReconcile_OpenDiskCheckIsNotInterruptedWork(t *testing.T) {
+	for name, test := range map[string]struct {
+		kinds []execKind
+		kept  bool
+	}{
+		"disk check":             {[]execKind{watchdogExec}, true},
+		"command":                {[]execKind{userExec}, false},
+		"transfer":               {[]execKind{fileTransfer}, false},
+		"disk check and command": {[]execKind{watchdogExec, userExec}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, p, _, clock := fixture(t)
+			ctx := context.Background()
+			row, err := s.Create(ctx, p, CreateRequest{Template: "base"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, kind := range test.kinds {
+				id := "exe_" + strings.Repeat(string(rune('a'+i)), 20)
+				if _, err = s.store.Queries.CreateExec(ctx, db.CreateExecParams{ID: id, SandboxID: row.ID, Command: "[]", StartedAt: clock.Now(), Kind: string(kind)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 { // the second start finds nothing open
+				if err = s.Reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := s.Get(ctx, p, row.ID)
+			if err != nil || (got.State == string(Running)) != test.kept || !test.kept && got.EndReason.String != "lost" {
+				t.Fatal(got.State, got.EndReason.String, err)
+			}
+			for _, record := range execRecords(t, s, row.ID) {
+				if !record.EndedAt.Valid || record.ExitCode.Valid {
+					t.Fatalf("%+v", record)
+				}
+			}
+		})
 	}
 }

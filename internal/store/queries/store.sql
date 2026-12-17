@@ -78,11 +78,12 @@ SELECT * FROM execs WHERE sandbox_id = ? AND id > ? ORDER BY id LIMIT MIN(MAX(CA
 SELECT * FROM sandboxes WHERE id > ? AND state IN ('creating','running','destroying') ORDER BY id LIMIT 1000;
 
 -- name: HasInterruptedWork :one
--- For startup only. Besides an unfinished exec, a snapshot sandbox with no recorded work was cut off
--- before its restore began. Rows older than migration 00006 record that transfer as kind 'user'.
-SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = sqlc.arg(id) AND execs.ended_at IS NULL
+-- For startup only. An unfinished disk check is no one's work, see INV-5. Besides unfinished work, a snapshot
+-- sandbox whose restore is not recorded as a success was cut off before, during or after it, so its files
+-- are incomplete. Rows older than migration 00006 record that transfer as kind 'user'.
+SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = sqlc.arg(id) AND execs.ended_at IS NULL AND execs.kind <> 'watchdog'
 UNION ALL SELECT 1 FROM sandboxes WHERE sandboxes.id = sqlc.arg(id) AND sandboxes.source = 'snapshot'
- AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog'));
+ AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog' AND execs.exit_code = 0));
 
 -- name: FailUnfinishedExecs :exec
 UPDATE execs SET ended_at = ?, cancelled = 1 WHERE sandbox_id = ? AND ended_at IS NULL;
