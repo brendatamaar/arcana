@@ -181,9 +181,15 @@ the request is not recorded as a success.
 ## Docker outages
 
 **Stop Arcana before you restart Docker**, and set `live-restore` in Docker, because a
-restart stops all containers otherwise and their sandboxes end as `lost`. If Docker refuses connections or does not answer
-for about 20 seconds while Arcana measures a workspace or runs a command, Arcana cannot
-prove how that command ended and destroys the sandbox (`exec_uncertain`, `exec_deadline`).
+restart stops all containers otherwise and their sandboxes end as `lost`.
+
+If Docker refuses connections or does not answer while the containers keep running:
+
+- Idle sandboxes are kept. The disk check of Arcana fails and is repeated later.
+- A command or file transfer that is requested now gets `503 runtime_unavailable`. It did
+  not run, and the sandbox is kept, so you can repeat it.
+- Only a command or file transfer that was running when Docker stopped answering can still
+  end its sandbox (`exec_uncertain`, `exec_deadline`): nobody can prove how it ended.
 
 ## Upgrades
 

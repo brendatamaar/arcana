@@ -18,7 +18,8 @@ Back up `data_dir` first; a downgrade is not supported. Running sandboxes, their
 
 ### Known limits
 
-- **A Docker outage can destroy running sandboxes.** If Docker refuses connections for a moment, or does not answer for about 20 seconds, while Arcana measures the disk usage of a sandbox (every 15 seconds) or runs a command in it, that sandbox is destroyed with reason `exec_uncertain` or `exec_deadline`. v0.3 does the same. Stop Arcana before you restart Docker, and use Docker's `live-restore`, because a restart stops the containers otherwise.
+- **A Docker outage can end a sandbox in which something was running.** Only a command or file transfer that was running when Docker stopped answering can still end its sandbox (`exec_uncertain` or `exec_deadline`), because its result is unknown. Idle sandboxes are kept, and a request made during the outage gets `503 runtime_unavailable` without running. Still, stop Arcana before you restart Docker, and use Docker's `live-restore`, because a restart stops the containers otherwise.
+- **A workspace that cannot be measured ends its sandbox.** After 3 failed disk checks in a row while Docker answers, the sandbox is destroyed: for example with a directory that `du` cannot read, or with so many files that `du` needs more than 10 seconds (200,000 files took about 5.5 seconds in a test).
 - Firecracker uploads were not tested in a real VM ([#10](https://github.com/brendatamaar/arcana/issues/10)).
 - containerd and Firecracker clean up leftovers only at startup. The cleanup while the server runs and the two-minute limit for a create exist only with Docker.
 - The verification gate is not part of this release.

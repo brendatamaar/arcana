@@ -279,10 +279,13 @@ Details are in the [changelog](CHANGELOG.md) and in [operations](docs/operations
 
 ## Known limits
 
-- **A Docker outage can destroy running sandboxes**, as in v0.3: a refused connection, or
-  about 20 seconds without an answer, while Arcana works in a sandbox. Stop Arcana before
-  you restart Docker, and set `live-restore` in Docker, because a restart stops all
-  containers otherwise ([operations](docs/operations.md#docker-outages)).
+- **A Docker outage can end a sandbox in which something was running.** Only a command or
+  file transfer that was running when Docker stopped answering can still end its sandbox;
+  idle ones are kept. Stop Arcana before you restart Docker, and set `live-restore` in
+  Docker, because a restart stops all containers otherwise
+  ([operations](docs/operations.md#docker-outages)).
+- A workspace that `du` cannot measure in 10 seconds, three checks in a row, ends its
+  sandbox.
 - Firecracker uploads were not tested in a real VM
   ([#10](https://github.com/brendatamaar/arcana/issues/10)).
 - containerd and Firecracker clean up leftovers only at startup.
