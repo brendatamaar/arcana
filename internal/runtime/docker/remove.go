@@ -13,7 +13,8 @@ import (
 	"github.com/brendatamaar/arcana/internal/runtime"
 )
 
-// maxListed bounds each list of the sweep. Objects beyond it wait for a later pass.
+// maxListed bounds how much of each list the sweep handles. Objects beyond it wait for a later pass.
+// Docker cannot limit networks and volumes, so it still sends those lists whole.
 const maxListed = 10000
 
 // knownLabels are all labels of this version. A resource with another arcana.* label belongs to
