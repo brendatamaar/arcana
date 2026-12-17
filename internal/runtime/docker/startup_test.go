@@ -433,7 +433,9 @@ func TestRestoreProxies_DockerStopsAnswering(t *testing.T) {
 		t.Run("after the first proxy, Docker "+name, func(t *testing.T) {
 			driver, outage, keep := setup(t)
 			first := make(chan struct{})
+			var tries atomic.Int32
 			driver.restartProxy = func(ctx context.Context, id string, _ netip.Prefix, _ []string) error {
+				tries.Add(1)
 				if id == sandboxA {
 					err := ask(ctx, driver, id)
 					outage.Store(kind)
@@ -445,6 +447,9 @@ func TestRestoreProxies_DockerStopsAnswering(t *testing.T) {
 			}
 			tried, failed, err := driver.RestoreProxies(t.Context(), keep)
 			stopped(t, tried, failed, err)
+			if tries.Load() != 3 {
+				t.Fatal("round 2 started although Docker did not answer")
+			}
 		})
 	}
 
