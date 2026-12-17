@@ -29,6 +29,11 @@ that takes longer continues in the background, and `arcana_healthy` is 0 until i
 succeeds. With Docker, a volume, network or proxy that cannot be removed within
 the startup limits is logged as a warning and **stays until the next start**.
 
+With Docker, creating a sandbox takes at most two minutes; then it ends as
+`failed` with reason `create_timeout`. Docker can still finish such a create a
+moment later. That container is idle and belongs to nobody, but it uses memory
+until the next start of Arcana removes it.
+
 ### One server per data directory
 
 `arcana serve` locks `data_dir/serve.lock` until it ends. A second server on the
@@ -75,8 +80,8 @@ unauthenticated, so keep it on loopback or a private network. Series are
 prefixed `arcana_`: API request counts and latency, sandbox create latency and
 destroy counts, exec counts and duration, egress decisions and reconcile
 orphans. `arcana_healthy` is 0 while sandbox destroys keep failing or hanging,
-which usually means Docker is stuck, and returns to 1 once they succeed: alert
-on it, but do not restart Arcana for it, because that does not repair Docker.
+or while a create does not stop 30 seconds after it was given up. That usually
+means Docker is stuck. It returns to 1 once they end: alert on it, but do not restart Arcana for it, because that does not repair Docker.
 `GET /v1/health` is only a liveness check and stays 200. A Prometheus and Grafana stack with a provisioned dashboard is in
 [`deploy/compose`](https://github.com/brendatamaar/arcana/blob/main/deploy/compose/README.md).
 

@@ -160,7 +160,9 @@ type claim struct {
     id, keyID   string
     kind        claimKind
     rowCounted  bool       // an active row already counts this ID
+    running     bool       // the driver call has not returned; the claim cannot end before that
     abandonedAt time.Time  // zero while the create is live
+    instance    string     // must be destroyed when the claim ends without a running row
     unsettled   string     // end reason still to be written, if a database write failed
 }
 ```
@@ -211,6 +213,8 @@ A claim is released only by an explicit call after the steps above, never by a b
 
 `active rows + pool members + destroys.unrecorded + claims where rowCounted is false`
 
+The rows are read first, then memory. An ID that moves in between counts twice, never not at all. `reserve` checks the sum (`admit`) before it opens its transaction, because `ownMu` is never taken inside one.
+
 V2 already counts the first three. Only the claims are new.
 
 - The per-key count includes that key's abandoned creates, so a key cannot retry its way past its limit while Docker hangs.
@@ -226,8 +230,9 @@ A failed write may still have been committed. `settle` re-reads the row, with it
 | No row | Ownership ends. Destroy the instance if there is one. |
 | `creating` | Compare-and-set to `failed` with the pending reason. Then ownership ends. |
 | `running` | The commit did succeed. Keep the sandbox and return it as a success. Today it would be destroyed (F5). |
-| `destroying` or terminal | Ownership may end. If the driver returned an instance, `startInstanceDestroy` comes first, then the claim is removed (§1.3). |
-| Read fails | Keep the claim and set `unsettled`. Delete nothing. Each sweep pass tries again. |
+| `destroying` or ended with a recorded container | The row owns the instance, and its own destroy records the result. Only remove the claim. |
+| `failed` without a container | Ownership may end. If the driver returned an instance, `startInstanceDestroy` comes first, then the claim is removed (§1.3). |
+| Read fails | Keep the claim with its instance and set `unsettled`. Delete nothing. Each reaper pass tries again, and in PR C the sweep pass. |
 
 ### 2.6 Lock order
 
@@ -880,6 +885,7 @@ Each PR leaves main correct on its own.
 What is still missing in between:
 
 - **After PR A:** `serve` creates `doctor.lock` and keeps the file open, without locking it. Nothing uses it for a delete yet. A volume, network or proxy that startup could not remove stays until the next start. A container that appears late while the server runs stays until the next start, as today.
+- **Built in PR B, different from the text above:** the marker is `runtime.BoundedCreator`, and it also switches `settle` on. `abandon` only records the time: both sides pass `create_timeout` to `settle` themselves. Failed writes are retried by the reaper, because there is no sweep yet. At shutdown Arcana first requests its destroys, then waits for creates, so a create that hangs does not use up the time of the destroys. One test on real Docker that holds a create past its deadline (the first half of I6) is already part of PR B.
 - **After PR B:** a create cancelled at its deadline can still leave a late container until the next start, as today. Its row is `failed`, so nobody uses it, but it holds memory and is **not** counted as capacity once the driver call has returned. PR C fixes this.
 - **INV-4 stays "not met"** until the last commit of PR C.
 
