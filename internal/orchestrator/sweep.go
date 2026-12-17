@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	sweepInterval = time.Minute
 	// sweepWorkers is how many sandboxes the sweep removes at once. A removal past destroyTimeout
 	// gives its place back, also if its call does not return.
 	sweepWorkers = 4
@@ -35,6 +37,7 @@ var (
 // sweepState belongs to the sweep. gate lets one pass run at a time and guards failed and reported.
 type sweepState struct {
 	gate chan struct{}
+	wake chan struct{} // holds at most one request for a pass
 	// failed orders the sandboxes whose last removal failed: the longest ago comes first.
 	failed map[string]uint64
 	count  uint64
@@ -48,7 +51,7 @@ type sweepState struct {
 }
 
 func newSweepState() sweepState {
-	return sweepState{gate: make(chan struct{}, 1), failed: make(map[string]uint64), reported: make(map[string]bool), doctorIdle: func() error { return nil }}
+	return sweepState{gate: make(chan struct{}, 1), wake: make(chan struct{}, 1), failed: make(map[string]uint64), reported: make(map[string]bool), doctorIdle: func() error { return nil }}
 }
 
 // WithDoctorCheck sets how to find out that `arcana doctor` is running on this data_dir. Its test
@@ -87,6 +90,55 @@ func (s *Service) Sweep(ctx context.Context) error {
 	s.sweep.dirtySince = time.Time{}
 	s.sweep.mu.Unlock()
 	return nil
+}
+
+// startupSweep is the first pass, before the API opens. Like everything at startup it has a limit. What
+// it could not remove is left to the running sweep.
+func (s *Service) startupSweep(ctx context.Context) {
+	limited, cancel := context.WithTimeout(ctx, s.startup.sweep)
+	defer cancel()
+	if err := s.Sweep(limited); err != nil && ctx.Err() == nil {
+		s.logger.WarnContext(ctx, "startup cleanup is incomplete; it continues while the server runs", "error", err.Error())
+		s.wakeSweep()
+	}
+	// The reaper, which normally gives up on late attempts, starts only after the startup checks.
+	s.giveUpDestroys(func(attempt *destroyAttempt) bool { return attempt.sweep })
+}
+
+// wakeSweep asks for a pass without waiting for the next minute.
+func (s *Service) wakeSweep() {
+	select {
+	case s.sweep.wake <- struct{}{}:
+	default: // one is waiting already
+	}
+}
+
+// maintainSweep is its own loop, so that a Docker call that hangs cannot delay the reaper. It logs errors
+// as text, because the server's logger hides error values.
+func (s *Service) maintainSweep(ctx context.Context, logger *slog.Logger) {
+	if _, ok := s.driver.(runtime.Sweeper); !ok {
+		return
+	}
+	for {
+		timer := s.clock.NewTimer(sweepInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.Chan():
+		case <-s.sweep.wake:
+		}
+		timer.Stop()
+		err := s.Sweep(ctx)
+		if err == nil || ctx.Err() != nil {
+			continue
+		}
+		if failure := s.sweepFailure(); failure != nil {
+			logger.ErrorContext(ctx, "cleanup of leftover sandboxes keeps failing; the server is unhealthy", "error", errors.Join(failure, err).Error())
+		} else {
+			logger.WarnContext(ctx, "cleanup of leftover sandboxes is incomplete; trying again", "error", err.Error())
+		}
+	}
 }
 
 func (s *Service) sweepPass(ctx context.Context, driver runtime.Sweeper) error {
@@ -179,7 +231,11 @@ func (s *Service) reclaimAll(ctx context.Context, driver runtime.Sweeper, unowne
 	group.SetLimit(sweepWorkers)
 	for _, id := range unowned {
 		group.Go(func() error {
-			if err := s.startReclaim(ctx, driver, id).wait(ctx); err != nil {
+			err := ctx.Err() // a pass that was stopped starts nothing new
+			if err == nil {
+				err = s.startReclaim(ctx, driver, id).wait(ctx)
+			}
+			if err != nil {
 				mu.Lock()
 				defer mu.Unlock()
 				s.sweep.count++

@@ -91,7 +91,6 @@ func newServeCommand() *cobra.Command {
 		}
 		onDecision := func(event netpolicy.Decision) { recorder.Record("egress.decision", "", event.SandboxID, event) }
 		driver, err := factory.New(cfg, factory.Options{InstallID: database.InstallID, HelperPath: helperPath, OnDecision: onDecision, OnDropped: recorder.AddDropped, Docker: func(c *docker.Config) {
-			c.OnOrphan = telemetry.Orphan
 			c.Network = &docker.NetworkConfig{SubnetPool: cfg.Network.SubnetPool, SubnetPrefix: cfg.Network.SubnetPrefix, ProxyImage: cfg.Network.ProxyImage, ProxyDNS: cfg.Network.ProxyDNS, DataDir: cfg.DataDir, OnDecision: onDecision, OnDropped: recorder.AddDropped}
 		}})
 		if err != nil {
@@ -109,6 +108,7 @@ func newServeCommand() *cobra.Command {
 			lifecycle.WithEvents(bus)
 		}
 		lifecycle.WithLogger(logger)
+		lifecycle.WithDoctorCheck(locks.DoctorIdle)
 		// Reconcile may leave destroys running. They must end before the driver and the database
 		// close, also when a later startup step fails.
 		defer lifecycle.StopDestroys(context.WithoutCancel(ctx))

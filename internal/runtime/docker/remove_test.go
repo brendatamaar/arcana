@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brendatamaar/arcana/internal/runtime"
 )
@@ -234,14 +235,6 @@ func TestListManaged(t *testing.T) {
 	if len(found.Undetermined) != 6 || strings.Contains(fmt.Sprint(found.Undetermined), sandboxD) {
 		t.Fatalf("undetermined: %q", found.Undetermined)
 	}
-	instances, err := driver.List(t.Context())
-	if err != nil || len(instances) != 1 || instances[0].Undetermined {
-		t.Fatal(instances, err)
-	}
-	engine.relabel(engine.containers, sandboxName(sandboxA), "arcana.run_id", "run_1")
-	if instances, err = driver.List(t.Context()); err != nil || len(instances) != 1 || !instances[0].Undetermined {
-		t.Fatal(instances, err)
-	}
 }
 
 // T12 at this level, and D8: one failed list makes the whole result unusable; many objects do not.
@@ -270,6 +263,32 @@ func TestListManaged_ErrorsAndLargeLists(t *testing.T) {
 		if err != nil || found.Truncated != truncated || len(found.SandboxIDs) != min(n, maxListed) {
 			t.Fatal(n, len(found.SandboxIDs), found.Truncated, err)
 		}
+	}
+}
+
+// A list that hangs ends on its own, because the loop of the sweep has no other limit.
+func TestListManaged_HungList(t *testing.T) {
+	for _, path := range []string{"/containers/json", "/networks", "/volumes"} {
+		engine, driver := startupFixture(t)
+		driver.limits.list = 50 * time.Millisecond
+		release := make(chan struct{})
+		engine.hook = func(_ http.ResponseWriter, _, at string) bool {
+			if at == path {
+				<-release
+			}
+			return at == path
+		}
+		done := make(chan error, 1)
+		go func() { _, err := driver.ListManaged(context.WithoutCancel(t.Context())); done <- err }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Error(path, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("no limit for", path)
+		}
+		close(release)
 	}
 }
 

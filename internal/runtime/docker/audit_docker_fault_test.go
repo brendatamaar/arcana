@@ -197,59 +197,6 @@ func TestAudit_Docker_FailedCreateCleansUpVolumeWhenEngineHealthy(t *testing.T) 
 	}
 }
 
-func TestAudit_Docker_PruneOrphansCleansUnownedVolumeNetworkProxy(t *testing.T) {
-	engine := newAuditEngine()
-	cfg := testConfig(t)
-	ownedID := "sbx_owned222222222222222"
-	orphanID := "sbx_orphan22222222222222"
-
-	ownedVol := sandboxName(ownedID) + "-ws"
-	orphanVol := sandboxName(orphanID) + "-ws"
-	orphanNet := sandboxName(orphanID) + "-net"
-	ownedProxy := sandboxName(ownedID) + "-proxy"
-	orphanProxy := sandboxName(orphanID) + "-proxy"
-
-	engine.volumes[ownedVol] = map[string]string{"arcana.managed": "true", "arcana.instance": cfg.InstallID, "arcana.sandbox_id": ownedID}
-	engine.volumes[orphanVol] = map[string]string{"arcana.managed": "true", "arcana.instance": cfg.InstallID, "arcana.sandbox_id": orphanID}
-	engine.networks[orphanNet] = map[string]string{"arcana.managed": "true", "arcana.instance": cfg.InstallID, "arcana.sandbox_id": orphanID}
-	engine.containers[ownedProxy] = map[string]string{"arcana.managed": "true", "arcana.instance": cfg.InstallID, "arcana.proxy": "true", "arcana.sandbox_id": ownedID}
-	engine.containers[orphanProxy] = map[string]string{"arcana.managed": "true", "arcana.instance": cfg.InstallID, "arcana.proxy": "true", "arcana.sandbox_id": orphanID}
-
-	srv := httptest.NewServer(engine.serve())
-	defer srv.Close()
-
-	cfg.Host = srv.URL
-	cfg.OCIRuntime = "runsc"
-	cfg.Network = &NetworkConfig{ProxyImage: "arcana-proxy:local"}
-	driver, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = driver.Close() }()
-
-	if err := driver.PruneOrphans(context.Background(), map[string]bool{ownedID: true}, nil); err != nil {
-		t.Fatalf("PruneOrphans failed: %v", err)
-	}
-
-	engine.mu.Lock()
-	defer engine.mu.Unlock()
-	if _, ok := engine.volumes[orphanVol]; ok {
-		t.Errorf("orphan volume was not pruned")
-	}
-	if _, ok := engine.networks[orphanNet]; ok {
-		t.Errorf("orphan network was not pruned")
-	}
-	if _, ok := engine.containers[orphanProxy]; ok {
-		t.Errorf("orphan proxy container was not pruned")
-	}
-	if _, ok := engine.volumes[ownedVol]; !ok {
-		t.Errorf("owned volume was wrongly pruned")
-	}
-	if _, ok := engine.containers[ownedProxy]; !ok {
-		t.Errorf("owned proxy container was wrongly pruned")
-	}
-}
-
 func TestAudit_Docker_DestroyReplyLostRecoversOnRetry(t *testing.T) {
 	engine := newAuditEngine()
 	srv := httptest.NewServer(engine.serve())

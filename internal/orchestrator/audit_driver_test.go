@@ -97,6 +97,7 @@ type faultDriver struct {
 	lists       int
 	beforeList  func()
 	afterList   func()
+	listHang    chan struct{} // if set, ListManaged signals it and waits for its context
 	beforeAllow func(sandboxID string)
 }
 
@@ -104,8 +105,14 @@ type faultDriver struct {
 func (d *faultDriver) ListManaged(ctx context.Context) (runtime.Managed, error) {
 	d.mu.Lock()
 	result, err, before, after := d.managed, d.listErr, d.beforeList, d.afterList
+	hang := d.listHang
 	d.lists++
 	d.mu.Unlock()
+	if hang != nil {
+		hang <- struct{}{}
+		<-ctx.Done()
+		return runtime.Managed{}, ctx.Err()
+	}
 	if before != nil {
 		before()
 	}

@@ -48,7 +48,6 @@ type Config struct {
 	AllowInsecureRuntime bool
 	InstallID            string
 	HelperPath           string
-	OnOrphan             func(string)
 	Network              *NetworkConfig
 	Clock                Clock
 }
@@ -317,7 +316,7 @@ func (d *Driver) Create(ctx context.Context, spec runtime.Spec) (instance runtim
 				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 				defer cancel()
 				// No network check here: a container of this ID can only be the one that this create
-				// made and failed to start, and nothing would try again later.
+				// made and failed to start, and nobody uses it. The sweep removes it later.
 				_, networkErr := d.removeNetwork(cleanup, spec.SandboxID, false, nil)
 				resultErr = errors.Join(resultErr, networkErr)
 			}
@@ -395,7 +394,7 @@ func (d *Driver) List(ctx context.Context) ([]runtime.Instance, error) {
 		if !validSandboxID(sandboxID) || item.Labels["arcana.managed"] != "true" || item.Labels["arcana.instance"] != d.config.InstallID {
 			continue
 		}
-		instances = append(instances, runtime.Instance{ID: sandboxName(sandboxID), SandboxID: sandboxID, Labels: maps.Clone(item.Labels), Stopped: string(item.State) != "running", Undetermined: !d.determined("container", item.Labels, containerNames(item.Names))})
+		instances = append(instances, runtime.Instance{ID: sandboxName(sandboxID), SandboxID: sandboxID, Labels: maps.Clone(item.Labels), Stopped: string(item.State) != "running"})
 	}
 	return instances, nil
 }

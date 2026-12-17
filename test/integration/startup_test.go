@@ -276,7 +276,7 @@ func TestStartup_HungDestroyKeepsItsResourcesAndTheOthersGo(t *testing.T) {
 	}
 }
 
-// S2 on real Docker: a container appears after startup listed them, so Docker refuses the volume.
+// S2 on real Docker: a container appears after the cleanup looked for it, so Docker refuses the volume.
 func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	s := newStartup(t)
 	late, other := "sbx_aaaaaaaaaaaaaaaaaaaa", "sbx_bbbbbbbbbbbbbbbbbbbb"
@@ -285,7 +285,7 @@ func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	}
 	var once sync.Once
 	s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
-		if r.Method == "GET" && path == "/volumes" {
+		if r.Method == "GET" && path == "/volumes/sbx-"+late+"-ws" {
 			once.Do(func() {
 				docker(t, s.ctx, append(append([]string{"create", "--network=none", "--name=sbx-" + late, "-v", "sbx-" + late + "-ws:/workspace"}, s.labels(late)...), "arcana-base:local", "true")...)
 			})
@@ -298,9 +298,8 @@ func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	}
 	s.expect(late, "", "-ws")
 	s.expect(other)
-	// The next start finds the container and removes both.
-	service, _ = s.serve("arcana:local")
-	if err := s.reconcile(service); err != nil {
+	// The running sweep finds the container and removes both.
+	if err := service.Sweep(s.ctx); err != nil {
 		t.Fatal(err)
 	}
 	s.expect(late)

@@ -256,15 +256,35 @@ func TestSweep_EveryOwnerProtects(t *testing.T) {
 			t.Fatal("the sweep took over a destroy with a record")
 		}
 	})
+	t.Run("the same for a pool member, which has no record", func(t *testing.T) {
+		s, driver, _, _, _ := auditFixture(t)
+		s.cfg.Templates[0].WarmPool = 1
+		if err := s.FillPool(ctx); err != nil {
+			t.Fatal(err)
+		}
+		member := s.pool["base"][0].ID
+		driver.setDestroyFault(member, faultFail, nil, nil)
+		if err := s.drainPool(ctx); err == nil {
+			t.Fatal("fixture")
+		}
+		clean(t, s, driver)
+		if driver.destroyCallCount(member) != 1 || instances(t, driver) != 1 {
+			t.Fatal("the sweep took over a destroy that waits for its retry")
+		}
+	})
 }
 
 // sweepingHelper adds the sweep to the driver of the snapshot tests.
 type sweepingHelper struct {
 	*helperFake
-	onExec func()
+	onList, onExec func()
 }
 
 func (d *sweepingHelper) ListManaged(ctx context.Context) (result runtime.Managed, err error) {
+	if act := d.onList; act != nil {
+		d.onList = nil
+		act()
+	}
 	found, err := d.List(ctx)
 	for _, instance := range found {
 		result.SandboxIDs = append(result.SandboxIDs, instance.SandboxID)
@@ -287,7 +307,7 @@ func (d *sweepingHelper) Exec(ctx context.Context, id string, request runtime.Ex
 	return d.helperFake.Exec(ctx, id, request)
 }
 
-// T15: a sandbox whose snapshot is being restored.
+// T15: a pass during a restore, and a restore during a pass.
 func TestSweep_SnapshotRestore(t *testing.T) {
 	s, d, p, _, source, _ := snapshotFixture(t)
 	ctx := context.Background()
@@ -298,7 +318,9 @@ func TestSweep_SnapshotRestore(t *testing.T) {
 	}
 	d.script = fake.Script{}
 	swept := false
-	s.driver = &sweepingHelper{d, func() {
+	driver := &sweepingHelper{helperFake: d}
+	s.driver = driver
+	driver.onExec = func() {
 		if _, err := d.Create(ctx, runtime.Spec{SandboxID: leakA, Image: "x"}); err != nil {
 			t.Error(err)
 		}
@@ -306,10 +328,20 @@ func TestSweep_SnapshotRestore(t *testing.T) {
 			t.Error(err)
 		}
 		swept = !exists(t, d, leakA)
-	}}
+	}
 	row, err := s.Create(ctx, p, CreateRequest{Template: "base", FromSnapshot: snap.ID})
 	if err != nil || !swept {
 		t.Fatal(swept, err)
+	}
+	driver.onList = func() {
+		second, err := s.Create(ctx, p, CreateRequest{Template: "base", FromSnapshot: snap.ID})
+		if err != nil {
+			t.Error(err)
+		}
+		source = second
+	}
+	if err = s.Sweep(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if !exists(t, d, row.ID) || !exists(t, d, source.ID) {
 		t.Fatal("a restore was swept")
@@ -569,6 +601,39 @@ func TestSweep_EndsForgottenCreatingRow(t *testing.T) {
 	s.release(c)
 }
 
+// T16: Maintain runs the sweep every minute and after a failed create, and ends it.
+func TestSweep_Loop(t *testing.T) {
+	s, driver, owner, _, clock := auditFixture(t)
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); s.Maintain(ctx, slog.New(slog.DiscardHandler)) }()
+	for i := range 2 {
+		leak(t, driver, orphan(i))
+		expire(t, clock, sweepInterval, 1)
+		eventually(t, "the leak removed", func() bool { return !exists(t, driver, orphan(i)) })
+	}
+	driver.setCreateFault("*", faultReplyLost, nil, nil)
+	if _, err := s.Create(ctx, owner, CreateRequest{Template: "base"}); err == nil {
+		t.Fatal("fixture")
+	}
+	eventually(t, "the sweep after a failed create", func() bool { return instances(t, driver) == 0 })
+
+	// A list that hangs holds up neither the reaper nor the end.
+	driver.setCreateFault("*", faultNone, nil, nil)
+	row := createN(t, s, owner, 1)[0]
+	hung := make(chan struct{})
+	driver.mu.Lock()
+	driver.listHang = hung
+	driver.mu.Unlock()
+	expire(t, clock, sweepInterval, 1)
+	waitSignal(t, hung, "the hung list")
+	clock.Advance(time.Hour)
+	expire(t, clock, time.Second, 1) // the reaper
+	waitState(t, s, row.ID, Expired)
+	stop()
+	waitSignal(t, stopped, "Maintain")
+}
+
 // T19: nothing changes for a driver that does not opt in.
 func TestSweep_OnlyForDriversThatOptIn(t *testing.T) {
 	s, _, _, _, _ := auditFixture(t)
@@ -581,6 +646,7 @@ func TestSweep_OnlyForDriversThatOptIn(t *testing.T) {
 	if err := s.Sweep(context.Background()); err != nil || !exists(t, plain, leakA) {
 		t.Fatal(err)
 	}
+	s.maintainSweep(context.Background(), nil) // returns at once
 }
 
 // Random creates, cancelled creates, fills, evictions, handovers and destroys beside sweeps that never
