@@ -3,7 +3,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD)
 BUILD_DATE ?= $(shell git log -1 --format=%cI)
 LDFLAGS = -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(BUILD_DATE)
 
-.PHONY: helper envd arcana-init build test test-integration test-escape lint generate verify-generated check clean
+.PHONY: helper envd arcana-init build test test-integration test-upgrade test-escape lint generate verify-generated check clean
 build: export CGO_ENABLED = 0
 build: helper
 	go build -ldflags "$(LDFLAGS)" -o bin/arcana ./cmd/arcana
@@ -26,7 +26,11 @@ test:
 
 # Suites are introduced by their runtime tasks; until then these run the existing tests.
 test-integration:
-	go test -race -tags=integration ./...
+	go test -race -timeout 20m -tags=integration ./...
+
+# Upgrade from a released version (default: the latest tag) to this tree. Run it before every release.
+test-upgrade:
+	scripts/upgrade-test.sh $(FROM)
 
 test-escape:
 	go test -race -tags=escape ./...

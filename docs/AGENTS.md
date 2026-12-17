@@ -35,6 +35,7 @@ If these documents conflict, **stop**, note the conflict, and ask. Never resolve
 | `make build` | Build `sbx-exec` then `arcana` into `bin/` (`CGO_ENABLED=0`); embeds the dashboard only if `make web` ran |
 | `make test` | Unit tests with `-race` |
 | `make test-integration` | Tests with build tag `integration` (needs Docker) |
+| `make test-upgrade` | The latest release, then this tree, on one `data_dir` (real Docker and runsc, about 10 minutes). Run it before every release; `FROM=0.3.0` names another version |
 | `make test-escape` | Escape suite with build tag `escape` (needs Docker; meaningful only with runsc; `ARCANA_ESCAPE_RUNTIME=runc` is a comparison mode that proves nothing) |
 | `make lint` | `golangci-lint run` |
 | `make generate` | Run `oapi-codegen` and `sqlc` |
