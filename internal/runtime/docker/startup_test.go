@@ -536,6 +536,7 @@ func TestRestoreProxies_Rounds(t *testing.T) {
 	var mu sync.Mutex
 	tries := map[string]int{}
 	running, most, finished := 0, 0, 0
+	four := make(chan struct{})
 	driver.restartProxy = func(_ context.Context, id string, _ netip.Prefix, _ []string) error {
 		mu.Lock()
 		tries[id]++
@@ -544,9 +545,17 @@ func TestRestoreProxies_Rounds(t *testing.T) {
 			t.Errorf("round 2 started after %d of %d first tries", finished, len(keep))
 		}
 		running++
-		most = max(most, running)
+		if running > most {
+			if most = running; most == startupWorkers {
+				close(four)
+			}
+		}
 		mu.Unlock()
-		time.Sleep(20 * time.Millisecond)
+		select { // until four run at once
+		case <-four:
+			time.Sleep(5 * time.Millisecond) // a fifth one would show up now
+		case <-time.After(5 * time.Second):
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		running--
@@ -557,7 +566,7 @@ func TestRestoreProxies_Rounds(t *testing.T) {
 		return nil
 	}
 	tried, failed, err := driver.RestoreProxies(t.Context(), keep)
-	if err != nil || tried != 9 || len(failed) != 0 || tries[sandboxA] != 1 || most != 4 {
+	if err != nil || tried != 9 || len(failed) != 0 || tries[sandboxA] != 1 || most != startupWorkers {
 		t.Fatal(tried, failed, err, tries, most)
 	}
 }

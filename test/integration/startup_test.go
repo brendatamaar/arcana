@@ -39,6 +39,24 @@ import (
 type dockerProxy struct {
 	host string
 	hook atomic.Pointer[func(w http.ResponseWriter, r *http.Request, path string) bool]
+
+	mu     sync.Mutex
+	inside int       // requests that Docker is answering
+	last   time.Time // when the latest of them ended
+}
+
+// idle reports whether Docker has had nothing to do for this long.
+func (p *dockerProxy) idle(d time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inside == 0 && time.Since(p.last) > d
+}
+
+func (p *dockerProxy) count(change int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inside += change
+	p.last = time.Now()
 }
 
 var dockerAPIVersion = regexp.MustCompile(`^/v[0-9.]+`)
@@ -60,6 +78,8 @@ func newDockerProxy(t *testing.T) *dockerProxy {
 		if hook := result.hook.Load(); hook != nil && (*hook)(w, r, dockerAPIVersion.ReplaceAllString(r.URL.Path, "")) {
 			return
 		}
+		result.count(1)
+		defer result.count(-1)
 		proxy.ServeHTTP(w, r)
 	}))
 	socketDir, err := os.MkdirTemp("", "arcana-docker-")
@@ -477,23 +497,15 @@ func TestStartup_DockerStopsAnsweringWhileProxiesRestart(t *testing.T) {
 		s.t = t
 	}
 	// afterFirst returns a function that holds requests for the other proxies until the first one is
-	// ready: until then that one is asked every 50 ms.
-	afterFirst := func() func(which int) {
-		var mu sync.Mutex
-		var last time.Time
-		return func(which int) {
-			mu.Lock()
-			if which == 0 || which < 0 && !last.IsZero() {
-				last = time.Now()
+	// ready. Until then that one is asked every 50 ms, so a longer pause without any request means
+	// that it is. A slow request is not a pause.
+	afterFirst := func() func(r *http.Request, which int) {
+		var seen atomic.Bool
+		return func(r *http.Request, which int) {
+			if which == 0 {
+				seen.Store(true)
 			}
-			mu.Unlock()
-			for which > 0 {
-				mu.Lock()
-				ready := !last.IsZero() && time.Since(last) > 2*time.Second
-				mu.Unlock()
-				if ready {
-					return
-				}
+			for which > 0 && r.Context().Err() == nil && (!seen.Load() || !s.proxy.idle(2*time.Second)) {
 				time.Sleep(20 * time.Millisecond)
 			}
 		}
@@ -507,7 +519,7 @@ func TestStartup_DockerStopsAnsweringWhileProxiesRestart(t *testing.T) {
 			s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
 				which := proxyOf(r, path)
 				if !down.Load() {
-					wait(which)
+					wait(r, which)
 				}
 				if which > 0 {
 					down.Store(true)
@@ -542,7 +554,10 @@ func TestStartup_DockerStopsAnsweringWhileProxiesRestart(t *testing.T) {
 				refused = out.Load()
 			case 2:
 				end.Do(func() {
-					<-began
+					select {
+					case <-began:
+					case <-r.Context().Done():
+					}
 					time.Sleep(500 * time.Millisecond)
 					out.Store(false)
 					refused = true
@@ -571,7 +586,7 @@ func TestStartup_DockerStopsAnsweringWhileProxiesRestart(t *testing.T) {
 			out := down
 			mu.Unlock()
 			if !out {
-				wait(which)
+				wait(r, which)
 			}
 			mu.Lock()
 			if path == "/containers/create" && which > 0 {

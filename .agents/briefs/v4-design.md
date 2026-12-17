@@ -526,7 +526,10 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 | Some failed, and Docker answers | Only those sandboxes end, reason `lost` |
 | All failed, also when there is only one | Startup fails. No row is written and no sandbox ends. The error names the sandboxes. Their proxies are gone, so they have no network until a later start succeeds; every workspace still exists. |
 
-What remains: Docker fails for a proxy in round 2 and answers again before the last check. Then that sandbox ends. It needs two failures in two rounds, with a working Docker after each.
+Two cases remain in which a shared problem can still end some sandboxes, because the check cannot see it:
+
+- Docker fails for a proxy in round 2 and answers again before the last check. It needs a failure in both rounds and a working Docker after each.
+- Docker answers, but can no longer start containers, and this begins after at least one proxy has restarted. Examples are a full disk, a broken `runsc`, or the image being removed at that moment. If it was so from the beginning, every proxy fails and no sandbox ends.
 
 **`busy` (step 7).** A sandbox whose destroy had **not succeeded** by the end of step 6 is busy: still running, failed, or not started because V2's limit was reached. `PruneOrphans(ctx, keep, busy)` skips its network, proxy and files completely in both drivers. It is not put into `keep`: for containerd, `keep` restarts the proxy (`containerd/network.go:305`). Its own destroy removes the rest.
 
