@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
+
 	"github.com/brendatamaar/arcana/internal/runtime"
 )
 
@@ -30,6 +32,7 @@ type startupEngine struct {
 	states  map[string]string
 	noImage bool
 	hook    func(w http.ResponseWriter, method, path string) bool
+	outage  atomic.Int32 // 0 answers, 1 refuses every request, 2 hangs
 	callsMu sync.Mutex
 	calls   []string
 }
@@ -50,6 +53,13 @@ func startupFixture(t *testing.T) (*startupEngine, *Driver) {
 		engine.callsMu.Lock()
 		engine.calls = append(engine.calls, r.Method+" "+path)
 		engine.callsMu.Unlock()
+		switch engine.outage.Load() {
+		case 1:
+			panic(http.ErrAbortHandler)
+		case 2:
+			<-r.Context().Done()
+			return
+		}
 		if engine.hook != nil && engine.hook(w, r.Method, path) {
 			return
 		}
@@ -281,7 +291,7 @@ func TestPruneOrphans_OneRefusedDeleteDoesNotStopTheOthers(t *testing.T) {
 // S3: each sandbox has its own limit, several run at once and the whole call has a limit too.
 func TestPruneOrphans_HungDeletesEndWithinTheLimit(t *testing.T) {
 	engine, driver := startupFixture(t)
-	if driver.limits != defaultLimits || defaultLimits != (limits{list: 15 * time.Second, proxy: 20 * time.Second, pruneAll: 20 * time.Second, pruneOne: 10 * time.Second}) {
+	if driver.limits != defaultLimits || defaultLimits != (limits{list: 15 * time.Second, proxy: 20 * time.Second, check: 5 * time.Second, pruneAll: 20 * time.Second, pruneOne: 10 * time.Second}) {
 		t.Fatalf("the Helm startup probe is computed from these limits: %+v", driver.limits)
 	}
 	driver.limits.pruneOne, driver.limits.pruneAll = 200*time.Millisecond, 10*time.Second
@@ -389,6 +399,161 @@ func TestRestoreProxies_RetriesOnceAndReportsEach(t *testing.T) {
 	}
 	if tries[sandboxA] != 2 || tries[sandboxB] != 2 || tries[sandboxC] != 1 || len(tries) != 3 {
 		t.Fatal(tries)
+	}
+}
+
+// A Docker that stops answering must never end a sandbox, also when some proxies restarted before it.
+func TestRestoreProxies_DockerStopsAnswering(t *testing.T) {
+	ids := []string{sandboxA, sandboxB, sandboxC}
+	setup := func(t *testing.T) (*Driver, *atomic.Int32, map[string]bool) {
+		engine, driver := startupFixture(t)
+		keep := map[string]bool{}
+		for _, id := range ids {
+			engine.add(id)
+			keep[id] = true
+		}
+		driver.limits.proxy, driver.limits.check = 200*time.Millisecond, 200*time.Millisecond
+		return driver, &engine.outage, keep
+	}
+	ask := func(ctx context.Context, driver *Driver, id string) error {
+		_, err := driver.client.NetworkInspect(ctx, sandboxName(id)+"-net", client.NetworkInspectOptions{})
+		return err
+	}
+	stopped := func(t *testing.T, tried int, failed map[string]error, err error) {
+		t.Helper()
+		if err == nil || tried != 0 || len(failed) != 0 {
+			t.Fatalf("a shared problem was blamed on single sandboxes: tried %d, failed %v, error %v", tried, failed, err)
+		}
+		if !strings.Contains(err.Error(), "Docker stopped answering") || !strings.Contains(err.Error(), "no sandbox was ended") {
+			t.Fatal(err)
+		}
+	}
+
+	for name, kind := range map[string]int32{"refuses": 1, "hangs": 2} {
+		t.Run("after the first proxy, Docker "+name, func(t *testing.T) {
+			driver, outage, keep := setup(t)
+			first := make(chan struct{})
+			driver.restartProxy = func(ctx context.Context, id string, _ netip.Prefix, _ []string) error {
+				if id == sandboxA {
+					err := ask(ctx, driver, id)
+					outage.Store(kind)
+					close(first)
+					return err
+				}
+				<-first
+				return ask(ctx, driver, id)
+			}
+			tried, failed, err := driver.RestoreProxies(t.Context(), keep)
+			stopped(t, tried, failed, err)
+		})
+	}
+
+	t.Run("in round 1 only", func(t *testing.T) {
+		driver, outage, keep := setup(t)
+		var start sync.Once
+		var mu sync.Mutex
+		tries := map[string]int{}
+		driver.restartProxy = func(ctx context.Context, id string, _ netip.Prefix, _ []string) error {
+			start.Do(func() { outage.Store(1) })
+			mu.Lock()
+			tries[id]++
+			try := tries[id]
+			mu.Unlock()
+			err := ask(ctx, driver, id)
+			if id == sandboxC && try == 1 {
+				time.Sleep(100 * time.Millisecond) // the last one to fail; a retry before this is too early
+				outage.Store(0)
+			}
+			return err
+		}
+		tried, failed, err := driver.RestoreProxies(t.Context(), keep)
+		if err != nil || tried != 3 || len(failed) != 0 {
+			t.Fatal(tried, failed, err)
+		}
+	})
+
+	t.Run("in round 2", func(t *testing.T) {
+		driver, outage, keep := setup(t)
+		var mu sync.Mutex
+		tries := map[string]int{}
+		again := make(chan struct{})
+		driver.restartProxy = func(ctx context.Context, id string, _ netip.Prefix, _ []string) error {
+			mu.Lock()
+			tries[id]++
+			try := tries[id]
+			mu.Unlock()
+			switch {
+			case id == sandboxA:
+				return ask(ctx, driver, id)
+			case try == 1:
+				return errors.New("injected")
+			case id == sandboxB:
+				err := ask(ctx, driver, id)
+				outage.Store(1)
+				close(again)
+				return err
+			}
+			<-again
+			return ask(ctx, driver, id)
+		}
+		tried, failed, err := driver.RestoreProxies(t.Context(), keep)
+		stopped(t, tried, failed, err)
+		if tries[sandboxA] != 1 || tries[sandboxB] != 2 || tries[sandboxC] != 2 {
+			t.Fatal(tries)
+		}
+	})
+
+	t.Run("the server is stopping", func(t *testing.T) {
+		driver, _, keep := setup(t)
+		driver.limits.proxy = time.Minute
+		ctx, cancel := context.WithCancel(t.Context())
+		var once sync.Once
+		driver.restartProxy = func(ctx context.Context, _ string, _ netip.Prefix, _ []string) error {
+			once.Do(cancel)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		if _, _, err := driver.RestoreProxies(ctx, keep); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "stopped answering") {
+			t.Fatal(err)
+		}
+	})
+}
+
+// At most four proxies restart at once, and round 2 starts only after the whole of round 1.
+func TestRestoreProxies_Rounds(t *testing.T) {
+	engine, driver := startupFixture(t)
+	keep := map[string]bool{}
+	for _, c := range "abcdefghi" {
+		id := "sbx_" + strings.Repeat(string(c), 20)
+		engine.add(id)
+		keep[id] = true
+	}
+	var mu sync.Mutex
+	tries := map[string]int{}
+	running, most, finished := 0, 0, 0
+	driver.restartProxy = func(_ context.Context, id string, _ netip.Prefix, _ []string) error {
+		mu.Lock()
+		tries[id]++
+		try := tries[id]
+		if try == 2 && finished < len(keep) {
+			t.Errorf("round 2 started after %d of %d first tries", finished, len(keep))
+		}
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		defer mu.Unlock()
+		running--
+		finished++
+		if try == 1 && id != sandboxA {
+			return errors.New("once")
+		}
+		return nil
+	}
+	tried, failed, err := driver.RestoreProxies(t.Context(), keep)
+	if err != nil || tried != 9 || len(failed) != 0 || tries[sandboxA] != 1 || most != 4 {
+		t.Fatal(tried, failed, err, tries, most)
 	}
 }
 

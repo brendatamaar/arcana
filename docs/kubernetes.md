@@ -84,8 +84,8 @@ docker pull ghcr.io/brendatamaar/arcana:<new version>    # on the node
 Without it, and if a sandbox with network mode `allowlist` is running, the new pod refuses to start with
 `proxy image ... is not in Docker`. It changes nothing, and it starts by itself once the image is there.
 
-A start can take several minutes when Docker is slow. The chart's startup probe allows 200 seconds plus 40
-seconds for every four sandboxes in `config.limits.max_sandboxes` (400 seconds with the default of 20).
+A start can take several minutes when Docker is slow. The chart's startup probe allows 210 seconds plus 40
+seconds for every four sandboxes in `config.limits.max_sandboxes` (410 seconds with the default of 20).
 Liveness and readiness checks begin after that. A healthy start is not slowed down.
 
 ## Troubleshooting

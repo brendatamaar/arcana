@@ -45,6 +45,9 @@ user. On a new installation, start the server or run doctor **as the server's
 user** first: whoever comes first owns the database, and a server that runs as a
 normal user cannot open files that belong to root.
 
+Do not run `arcana doctor` while the server is starting: its check can fail, because
+startup may remove the test sandbox. It is safe to run it again.
+
 ## API keys
 
 ```sh
@@ -167,8 +170,11 @@ your Docker removed the old image, run `docker pull <image>` (or build it) first
   the image and start again. `arcana doctor` also reports it.
 - No proxy can be started: the server refuses to start and names the sandboxes.
   None of them ends, but they have no network until a start succeeds.
-- Only some proxies fail, also at a second try: those sandboxes end with reason
-  `lost`, and the server starts.
+- Docker stops answering while the proxies restart: the server refuses to start
+  with `Docker stopped answering`. None of the sandboxes ends, but some have no
+  network until a start succeeds. Check Docker and start again.
+- Only some proxies fail, also at a second try, while Docker answers: those
+  sandboxes end with reason `lost`, and the server starts.
 
 Sandboxes keep the helper they were created with. When an upgrade changes how
 uploads work, as the release after 0.3.0 does, uploading into an older sandbox is

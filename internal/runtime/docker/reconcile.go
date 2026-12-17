@@ -22,11 +22,12 @@ import (
 type limits struct {
 	list     time.Duration // listing networks and checking the proxy image
 	proxy    time.Duration // one try to restart one proxy
+	check    time.Duration // asking Docker whether it still answers
 	pruneAll time.Duration // the whole cleanup
 	pruneOne time.Duration // the leftovers of one sandbox
 }
 
-var defaultLimits = limits{list: 15 * time.Second, proxy: 20 * time.Second, pruneAll: 20 * time.Second, pruneOne: 10 * time.Second}
+var defaultLimits = limits{list: 15 * time.Second, proxy: 20 * time.Second, check: 5 * time.Second, pruneAll: 20 * time.Second, pruneOne: 10 * time.Second}
 
 const startupWorkers = 4
 
@@ -36,7 +37,10 @@ func (d *Driver) managedFilter(labels ...string) client.Filters {
 
 // RestoreProxies replaces the egress proxy of every kept sandbox with an allowlist network: the
 // control tokens ended with the previous process. It checks what all proxies share before it removes
-// the first one, so an error means that nothing was changed. Each restart gets a second try.
+// the first one. The proxies restart in two rounds, and the second one, for those that failed, starts
+// only after the whole first one. After a round with a failure Docker must still answer: otherwise the
+// cause is shared, and the error means that no sandbox may end because of it. Proxies may be missing
+// then; the next start restores them.
 func (d *Driver) RestoreProxies(ctx context.Context, keep map[string]bool) (int, map[string]error, error) {
 	listCtx, cancel := context.WithTimeout(ctx, d.limits.list)
 	defer cancel()
@@ -66,17 +70,29 @@ func (d *Driver) RestoreProxies(ctx context.Context, keep map[string]bool) (int,
 	} else if err != nil {
 		return 0, nil, fmt.Errorf("checking proxy image %s: %w", image, err)
 	}
+	failed := d.restoreRound(ctx, labels, slices.Collect(maps.Keys(labels)))
+	if len(failed) > 0 {
+		if err = d.stillAnswers(ctx, failed); err != nil {
+			return 0, nil, err
+		}
+		if failed = d.restoreRound(ctx, labels, slices.Collect(maps.Keys(failed))); len(failed) > 0 {
+			if err = d.stillAnswers(ctx, failed); err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	return len(labels), failed, nil
+}
+
+// restoreRound tries each of these proxies once and returns after the last one.
+func (d *Driver) restoreRound(ctx context.Context, labels map[string]map[string]string, ids []string) map[string]error {
 	var mu sync.Mutex
 	failed := make(map[string]error)
 	var group errgroup.Group
 	group.SetLimit(startupWorkers)
-	for id, values := range labels {
+	for _, id := range ids {
 		group.Go(func() error {
-			err := d.restoreProxy(ctx, id, values)
-			if err != nil && ctx.Err() == nil {
-				err = d.restoreProxy(ctx, id, values)
-			}
-			if err != nil {
+			if err := d.restoreProxy(ctx, id, labels[id]); err != nil {
 				mu.Lock()
 				defer mu.Unlock()
 				failed[id] = err
@@ -85,7 +101,22 @@ func (d *Driver) RestoreProxies(ctx context.Context, keep map[string]bool) (int,
 		})
 	}
 	_ = group.Wait()
-	return len(labels), failed, nil
+	return failed
+}
+
+// stillAnswers tells a broken proxy from a Docker that does not work. It lists containers, because the
+// daemon may still answer a plain ping when it can do nothing else. Any error counts as no answer.
+func (d *Driver) stillAnswers(ctx context.Context, failed map[string]error) error {
+	checkCtx, cancel := context.WithTimeout(ctx, d.limits.check)
+	defer cancel()
+	_, err := d.client.ContainerList(checkCtx, client.ContainerListOptions{All: true, Limit: 1, Filters: d.managedFilter()})
+	if ctx.Err() != nil {
+		return ctx.Err() // the server is stopping
+	}
+	if err != nil {
+		return fmt.Errorf("%d not ready and Docker stopped answering, so no sandbox was ended: %w", len(failed), err)
+	}
+	return nil
 }
 
 func (d *Driver) restoreProxy(ctx context.Context, id string, labels map[string]string) error {

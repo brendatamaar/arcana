@@ -59,13 +59,14 @@ spec:
             - name: metrics
               containerPort: 9090
           # Liveness and readiness start only after this one succeeds. It allows the worst case of a
-          # start that is still safe: 200 s for the locks, the database, waiting for destroys, the
-          # cleanup and the startup checks, plus 40 s for every four sandboxes whose egress proxy
-          # must be restarted (two tries of 20 s).
+          # start that is still safe: 210 s for the locks, the database, waiting for destroys, the
+          # cleanup, the startup checks and asking twice whether Docker still answers (5 s each),
+          # plus 40 s for every four sandboxes whose egress proxy must be restarted (two rounds of
+          # 20 s).
           startupProbe:
             httpGet: { path: /v1/health, port: api }
             periodSeconds: 10
-            failureThreshold: {{ add 20 (mul 4 (div (add (dig "limits" "max_sandboxes" 20 (mustDeepCopy .Values.config) | int) 3) 4)) }}
+            failureThreshold: {{ add 21 (mul 4 (div (add (dig "limits" "max_sandboxes" 20 (mustDeepCopy .Values.config) | int) 3) 4)) }}
           readinessProbe:
             httpGet: { path: /v1/health, port: api }
             periodSeconds: 10

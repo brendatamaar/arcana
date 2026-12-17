@@ -24,7 +24,7 @@ Markers:
 | Question | Answer | Section |
 |---|---|---|
 | Can four stuck deletes block the sweep? | No. The earlier draft had this flaw: a call that ignored cancellation kept one of four places for good. | §3.6, test T14 |
-| Should `Reconcile` use the V2 destroy path? | Yes, for every driver. | §5.3, tests R1 to R7, S1 to S3 and P1 to P4 |
+| Should `Reconcile` use the V2 destroy path? | Yes, for every driver. | §5.3, tests R1 to R7, S1 to S3 and P1 to P7 |
 | What happens to a create that cannot be stopped? | The caller gets an error and the row fails at 2 minutes. The create keeps owning its resources and its capacity until the call returns. Nothing is deleted before that, and Arcana reports itself unhealthy after 30 more seconds. | §1.3, §1.4, test T3 |
 | What happens when an old database backup is restored? | Sandboxes created after the backup have no row and are deleted at the next start. This cannot be prevented, only documented. | §5.5 |
 | The data folder lock | `flock` on `data_dir/serve.lock`, taken before the database is opened. CLI commands do not take it. | §5.4, test T17 |
@@ -319,6 +319,7 @@ confirmUnowned(id):
 - Only `errOwned` or `errUnknown` for one ID skips that ID. The others continue.
 - By §2.2, `errOwned` after step 5 should be impossible. It is logged at ERROR, because it means R1 or R2 is broken.
 - **`arcana doctor` (F15).** Doctor holds a shared `flock` on `data_dir/doctor.lock` around each probe sandbox, from before it is created until after it is removed. The sweep tries to take the lock exclusively after listing and releases it at once. If it gets the lock, no probe was running then, so every doctor sandbox in the list is a leftover. A probe that starts later uses a new ID that is not in the list. If the lock is held, the pass ends without deleting and the next pass tries again. Doctor is limited to about 100 seconds, well within the 5 minutes. The kernel releases the lock if doctor crashes. Like `serve.lock`, the file is never deleted. If someone runs doctor back to back for minutes, the sweep waits and health turns false after 4 minutes; nothing is deleted wrongly.
+  - **The pass at startup must respect `doctor.lock` too.** PR C replaces the deletes of `PruneOrphans` with a sweep pass (§5.3), and step 5 of `Reconcile` destroys containers without a row. Both must skip what doctor may be using, as the running sweep does. Until then a doctor that runs while the server starts can lose its test sandbox: its check fails and can be repeated, and no user data is involved. `docs/operations.md` says so.
 - **Who creates `doctor.lock` (change B).** Doctor is often run as root, `serve` as a normal user. A file created by root with mode `0600` could not be opened by `serve`.
   - Only `serve` creates it, at startup, with mode `0600`. It keeps the file open until it ends, and the sweep uses that open file. The sweep can therefore never fail to open it later and silently stop deleting. If `serve` cannot create or open it, **startup fails** with an error that names the file.
   - Doctor opens it read-only and never creates it. `flock` needs no write access on a local file system.
@@ -512,15 +513,20 @@ New order in `Reconcile`, still before the API opens. Nothing is changed before 
 
 1. If no kept sandbox has an allowlist network, the step does nothing.
 2. Before any proxy is removed, check that the proxy image exists in Docker. If it is missing or the check fails, startup fails with a clear error. No sandbox, proxy or row has been changed.
-3. Restart the proxies, at most four at once and 20 s each. Try each failed one once more.
-4. If startup itself was cancelled meanwhile, for example by a signal, stop here and end nothing.
-5. Decide only when **all** results are known (`proxyDecision`, a pure function):
+3. Round 1: restart every proxy once, at most four at once and 20 s each.
+4. If any failed, ask Docker whether it still answers, with a limit of 5 s. If it does not, startup fails and no row is changed. The question is a container list, not a ping: the daemon may answer a ping when it can do nothing else. An error and a timeout both count as "does not answer".
+5. Round 2: try only the failed ones again, after round 1 has completely finished. If any still fail, ask Docker once more, with the same result.
+6. If startup itself was cancelled meanwhile, for example by a signal, stop here and end nothing.
+7. Decide only when **all** results are known (`proxyDecision`, a pure function):
 
 | Result | What happens |
 |---|---|
 | All work | Continue |
-| Some failed | Only those sandboxes end, reason `lost` |
+| Docker did not answer after round 1 or round 2 | Startup fails. No row is written and no sandbox ends. The error says that Docker stopped answering. |
+| Some failed, and Docker answers | Only those sandboxes end, reason `lost` |
 | All failed, also when there is only one | Startup fails. No row is written and no sandbox ends. The error names the sandboxes. Their proxies are gone, so they have no network until a later start succeeds; every workspace still exists. |
+
+What remains: Docker fails for a proxy in round 2 and answers again before the last check. Then that sandbox ends. It needs two failures in two rounds, with a working Docker after each.
 
 **`busy` (step 7).** A sandbox whose destroy had **not succeeded** by the end of step 6 is busy: still running, failed, or not started because V2's limit was reached. `PruneOrphans(ctx, keep, busy)` skips its network, proxy and files completely in both drivers. It is not put into `keep`: for containerd, `keep` restarts the proxy (`containerd/network.go:305`). Its own destroy removes the rest.
 
@@ -542,12 +548,13 @@ Why this is safe:
 | Locks, database with migrations, helper (allowance) | 30 |
 | Step 1 | 15 |
 | Step 3: list networks and check the image | 15 |
-| Step 3: proxies, two tries of 20 s for every four sandboxes | 40 × ⌈`max_sandboxes` / 4⌉ |
+| Step 3: ask Docker after each of the two rounds | 10 |
+| Step 3: proxies, two rounds of 20 s for every four sandboxes | 40 × ⌈`max_sandboxes` / 4⌉ |
 | Step 6 | 20 |
 | Step 7 | 20 |
 | Startup doctor: 90 s in total, plus 10 s to remove its last test sandbox | 100 |
 
-That is 200 + 40 × ⌈`max_sandboxes` / 4⌉, so 400 seconds with the default of 20. The chart computes it from `config.limits.max_sandboxes`, with `periodSeconds: 10` and `failureThreshold: 20 + 4 × ⌈max_sandboxes / 4⌉`. A healthy start is not slowed down, because the probe succeeds at the first answer.
+That is 210 + 40 × ⌈`max_sandboxes` / 4⌉, so 410 seconds with the default of 20. The chart computes it from `config.limits.max_sandboxes`, with `periodSeconds: 10` and `failureThreshold: 21 + 4 × ⌈max_sandboxes / 4⌉`. A healthy start is not slowed down, because the probe succeeds at the first answer.
 
 **If startup fails after step 5** (doctor, bootstrap or listener), destroys may still be running. `serve` therefore registers `stopDestroys` with `defer` before it calls `Reconcile`, so it runs before the driver and the database close. Today only a running server does this.
 
@@ -617,7 +624,7 @@ Arcana cannot detect this case: an old database looks like a valid one, and a co
 | 14 | A snapshot is being restored | The row is already `running` | T15 |
 | 15 | An object is replaced between check and delete | Containers and networks are deleted by immutable ID; volumes without force | D1 |
 | 16 | A volume or network is used by a container | Volumes: Docker refuses, force is never used. Networks: our own check, because Docker refuses only for a running container | N1 to N5, D1, I3 |
-| 29 | A shared proxy problem at startup ends every sandbox | The proxy rule in §5.3 | P1 to P4 |
+| 29 | A shared proxy problem at startup ends every sandbox | The proxy rule in §5.3 | P1 to P7 |
 | 17 | A delete that timed out takes effect later | The ID is never used again | §2.2 |
 | 18 | A finished row comes back to life | INV-1: `Step` ignores events in finished states (`core.go:69`) and updates compare the old state | Existing INV-1 tests |
 | 19 | An evicted member is put back in the pool while its destroy continues (F4) | V2: it never returns to the pool | `TestPool_FailedEvictionNeverReturnsToThePool` (exists) |
@@ -662,7 +669,7 @@ INV-4 split into its parts:
 | T5 | A sandbox whose commit succeeded but reported an error is destroyed; a failed write leaves the row `creating` | c, f |
 | T17 | A second server starts | f |
 | R1, R2, R4, S1, S2, S3 | One hung or failing call stops startup | e |
-| P1 to P4 | A failing proxy stops startup after old proxies were already removed, and there is no second try. P2 fails on main only because the error does not name the sandboxes | e, f |
+| P1 to P7 | A failing proxy stops startup after old proxies were already removed, and there is no second try. P2 fails on main only because the error does not name the sandboxes | e, f |
 | N1, N2, N4 | Docker deletes the network of a stopped or created container | f |
 | D5, D6 | Nothing removes a container that appears after a failed create | d |
 | D7 | The mount has no labels | d |
@@ -724,11 +731,14 @@ The mutation column names the change each test must catch. All mutations are mad
 | R4 | `driver.List` hangs: startup fails within 15 s with a clear error | Remove the limit |
 | R5 | containerd: a sandbox whose destroy hangs at startup gets no new proxy and loses no file or network before the destroy ends. The same if the destroy failed at once or could not start. Cases: its container still exists, and its container is already gone | Put it into `keep`, leave it out of both sets, or count only running destroys as `busy` |
 | R7 | Startup fails after `Reconcile` left a destroy running: the attempt is cancelled and has ended before the driver and database close | Remove the `defer` |
-| R6 | Replaced by P1 to P4 | None |
+| R6 | Replaced by P1 to P7 | None |
 | P1 | The proxy image is missing: startup fails with a clear error; every sandbox, proxy, row and workspace is unchanged | Check the image after the first removal, or not at all |
 | P2 | Every proxy fails, with three sandboxes and with one: startup fails, the error names them, no row changed, every workspace exists | End the failed ones without looking at the total |
 | P3 | One of three fails twice: only that one ends, reason `lost`; the others keep running with a proxy | Fail startup on any error, or write the row before all results are known |
 | P4 | One fails once and then works: nothing ends | No second try |
+| P5 | Docker stops answering after the first of three proxies restarted, by refusing and by hanging: startup fails, all rows still `running`, every workspace exists. Also on real Docker | No check after round 1 |
+| P6 | Docker fails in round 1 and is back for round 2: nothing ends | Retry each one right after its own failure |
+| P7 | Docker stops answering in round 2: nothing ends | No check after round 2 |
 | N1 | `Destroy` with a created, not started container that appears after the container step: the network stays; the next try removes the container, then the network. Also on real Docker | Skip the check, or list only running containers |
 | N2 | The same with a stopped container. Also on real Docker | As N1 |
 | N3 | Only a proxy is left: the network is deleted | Count the proxy |
@@ -739,7 +749,7 @@ The mutation column names the change each test must catch. All mutations are mad
 | S3 | Docker: one delete hangs: the others are removed and the call ends within its limit | One limit for all, one at a time |
 | L1 | Doctor as root and `serve` as UID 1000, in both orders, as real processes | Let doctor create the file |
 | L2 | `doctor.lock` exists but `serve` cannot open it: startup fails and names the file | Ignore the error |
-| H1 | `check_helm.py`: the startup probe allows 400 s by default and follows `max_sandboxes`; the liveness probe is unchanged | A fixed number |
+| H1 | `check_helm.py`: the startup probe allows 410 s by default and follows `max_sandboxes`; the liveness probe is unchanged | A fixed number |
 
 ### 7.3 Docker driver: fake Engine
 
@@ -860,7 +870,7 @@ Each PR leaves main correct on its own.
 
 | PR | Contents | Tests |
 |---|---|---|
-| **A** | `serve.lock`, `doctor.lock`, `Reconcile` on the V2 path, proxy rule, `busy`, network check in `Destroy` and startup cleanup, Helm startup probe | T17, T20 (only the lock), R1 to R5, R7, P1 to P4, N1 to N5, S1 to S3, L1, L2, H1 |
+| **A** | `serve.lock`, `doctor.lock`, `Reconcile` on the V2 path, proxy rule, `busy`, network check in `Destroy` and startup cleanup, Helm startup probe | T17, T20 (only the lock), R1 to R5, R7, P1 to P7, N1 to N5, S1 to S3, L1, L2, H1 |
 | **B** | Claims, `settle`, create deadline, health for a create that does not stop, and a small capability that opts a driver in to the deadline (Docker and `faultDriver`). `Sweeper` replaces that capability in PR C | T1 to T6, V4b, without their sweep parts |
 | **C** | Shared delete function, `Sweeper`, sweep loop, health, volume labels on the mount, Quint model | T7 to T16, T18, T19, the sweep parts of T3, T5 and T20, V4a, V4 Docker, D1 to D8, I1 to I6 |
 

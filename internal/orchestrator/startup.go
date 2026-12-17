@@ -18,8 +18,8 @@ type startupLimits struct{ list, destroys, prune time.Duration }
 var defaultStartupLimits = startupLimits{list: 15 * time.Second, destroys: 20 * time.Second, prune: time.Minute}
 
 // proxyRestorer is implemented by drivers whose egress proxies are restarted before any decision is
-// recorded. failed holds the sandboxes whose proxy does not work after a second try. An error means
-// nothing was changed.
+// recorded. failed holds the sandboxes whose proxy does not work after a second try although the
+// runtime answers. An error has a shared cause, so it must not end any sandbox.
 type proxyRestorer interface {
 	RestoreProxies(ctx context.Context, keep map[string]bool) (tried int, failed map[string]error, err error)
 }

@@ -435,6 +435,174 @@ func TestStartup_ProxyProblemsNeverEndEverySandbox(t *testing.T) {
 	}
 }
 
+// Docker stops answering while the proxies restart. That is nobody's fault, so nobody ends. The daemon
+// itself keeps running: only this server loses it.
+func TestStartup_DockerStopsAnsweringWhileProxiesRestart(t *testing.T) {
+	s := newStartup(t)
+	first, _ := s.serve("arcana:local")
+	rows := s.create(first, 3)
+	proxyOf := func(r *http.Request, path string) int {
+		for i, row := range rows {
+			if name := "sbx-" + row.ID + "-proxy"; strings.HasPrefix(path, "/containers/"+name) || path == "/containers/create" && r.URL.Query().Get("name") == name {
+				return i
+			}
+		}
+		return -1
+	}
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		for _, row := range rows {
+			s.state(row.ID, "running", "")
+			if found := s.resources(row.ID); !slices.Contains(found, "") || !slices.Contains(found, "-net") || !slices.Contains(found, "-ws") {
+				t.Fatalf("%s lost something: %q", row.ID, found)
+			}
+		}
+	}
+	stopped := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "Docker stopped answering") || !strings.Contains(err.Error(), "no sandbox was ended") {
+			t.Error(err)
+		}
+		unchanged(t)
+	}
+	refuse := func(*http.Request) { panic(http.ErrAbortHandler) }
+	hang := func(r *http.Request) { <-r.Context().Done() }
+
+	// subtest lets the helpers of s stop the subtest instead of its parent.
+	subtest := func(name string, run func(t *testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			s.t = t
+			run(t)
+		})
+		s.t = t
+	}
+	// afterFirst returns a function that holds requests for the other proxies until the first one is
+	// ready: until then that one is asked every 50 ms.
+	afterFirst := func() func(which int) {
+		var mu sync.Mutex
+		var last time.Time
+		return func(which int) {
+			mu.Lock()
+			if which == 0 || which < 0 && !last.IsZero() {
+				last = time.Now()
+			}
+			mu.Unlock()
+			for which > 0 {
+				mu.Lock()
+				ready := !last.IsZero() && time.Since(last) > 2*time.Second
+				mu.Unlock()
+				if ready {
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	}
+
+	for name, fail := range map[string]func(*http.Request){"refuses": refuse, "hangs": hang} {
+		subtest(name, func(t *testing.T) {
+			before := s.proxyID(rows[0].ID)
+			wait := afterFirst()
+			var down atomic.Bool
+			s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
+				which := proxyOf(r, path)
+				if !down.Load() {
+					wait(which)
+				}
+				if which > 0 {
+					down.Store(true)
+				}
+				if down.Load() {
+					fail(r)
+					return true
+				}
+				return false
+			})
+			service, _ := s.serve("arcana:local")
+			stopped(t, s.reconcile(service))
+			if now := s.proxyID(rows[0].ID); now == before || strings.TrimSpace(docker(t, s.ctx, "inspect", "--format", "{{.State.Running}}", now)) != "true" {
+				t.Fatal("fixture: the first proxy did not restart")
+			}
+		})
+	}
+
+	subtest("in round 1 only", func(t *testing.T) {
+		// The outage starts with the second sandbox and ends with the third, half a second later.
+		began := make(chan struct{})
+		var begin, end sync.Once
+		var out atomic.Bool
+		s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
+			refused := false
+			switch proxyOf(r, path) {
+			case 1:
+				begin.Do(func() {
+					out.Store(true)
+					close(began)
+				})
+				refused = out.Load()
+			case 2:
+				end.Do(func() {
+					<-began
+					time.Sleep(500 * time.Millisecond)
+					out.Store(false)
+					refused = true
+				})
+			}
+			if refused {
+				refuse(r)
+			}
+			return false
+		})
+		service, _ := s.serve("arcana:local")
+		if err := s.reconcile(service); err != nil {
+			t.Error(err)
+		}
+		unchanged(t)
+	})
+
+	subtest("in round 2", func(t *testing.T) {
+		var mu sync.Mutex
+		creates := map[int]int{}
+		down := false
+		wait := afterFirst()
+		s.proxy.set(func(w http.ResponseWriter, r *http.Request, path string) bool {
+			which := proxyOf(r, path)
+			mu.Lock()
+			out := down
+			mu.Unlock()
+			if !out {
+				wait(which)
+			}
+			mu.Lock()
+			if path == "/containers/create" && which > 0 {
+				creates[which]++
+				down = down || creates[which] == 2
+			}
+			stop, broken := down, path == "/containers/create" && which > 0
+			mu.Unlock()
+			if stop {
+				refuse(r)
+			}
+			if broken {
+				http.Error(w, `{"message":"injected"}`, 500)
+			}
+			return broken
+		})
+		service, _ := s.serve("arcana:local")
+		stopped(t, s.reconcile(service))
+	})
+
+	s.proxy.set(func(http.ResponseWriter, *http.Request, string) bool { return false })
+	service, _ := s.serve("arcana:local")
+	if err := s.reconcile(service); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		s.state(row.ID, "running", "")
+		s.expect(row.ID, "", "-net", "-proxy", "-ws")
+	}
+}
+
 func buildArcana(t *testing.T, ctx context.Context, dir string) string {
 	t.Helper()
 	binary := filepath.Join(dir, "arcana")
