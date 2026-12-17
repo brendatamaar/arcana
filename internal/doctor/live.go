@@ -18,6 +18,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/brendatamaar/arcana/internal/config"
+	"github.com/brendatamaar/arcana/internal/filelock"
 	"github.com/brendatamaar/arcana/internal/helper"
 	"github.com/brendatamaar/arcana/internal/helper/protocol"
 	"github.com/brendatamaar/arcana/internal/ids"
@@ -222,6 +223,13 @@ func (l Live) Check(ctx context.Context, name string) (string, error) {
 		}
 		return fmt.Sprintf("Docker %s; storage %s; cgroups %s", result.Info.ServerVersion, result.Info.Driver, result.Info.CgroupVersion), nil
 	}
+	if name == "proxy_image" {
+		image := l.Config.Network.ProxyImage
+		if _, err = engine.ImageInspect(ctx, image); err != nil {
+			return "", fmt.Errorf("proxy image %s is not locally available", image)
+		}
+		return "proxy image " + image + " present locally", nil
+	}
 	if strings.HasPrefix(name, "image:") {
 		image := strings.TrimPrefix(name, "image:")
 		if _, err = engine.ImageInspect(ctx, image); err != nil {
@@ -285,6 +293,11 @@ func (l Live) runtimeProbe(ctx context.Context, oci string) (detail string, fail
 	if err != nil {
 		return "", err
 	}
+	release, err := filelock.Doctor(ctx, l.Config.DataDir)
+	if err != nil {
+		return "", err
+	}
+	defer release() // after the sandbox is gone
 	// Destroy by canonical name even if Create fails after allocating resources.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -373,6 +386,11 @@ func (l Live) sandboxProbe(ctx context.Context, driver runtime.Driver, image str
 	if err != nil {
 		return "", err
 	}
+	release, err := filelock.Doctor(ctx, l.Config.DataDir)
+	if err != nil {
+		return "", err
+	}
+	defer release() // after the sandbox is gone
 	instance, err := driver.Create(ctx, runtime.Spec{SandboxID: id, Image: image, Resources: runtime.Resources{CPUs: .25, MemoryMB: 256, DiskMB: 64, PIDs: 64}, WorkspaceBackend: "tmpfs", NetworkMode: "none", Workdir: "/workspace"})
 	if err != nil {
 		return "", fmt.Errorf("hardened test sandbox failed: %w", err)

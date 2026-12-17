@@ -19,6 +19,7 @@ import (
 	"github.com/brendatamaar/arcana/internal/auth"
 	"github.com/brendatamaar/arcana/internal/config"
 	"github.com/brendatamaar/arcana/internal/events"
+	"github.com/brendatamaar/arcana/internal/filelock"
 	"github.com/brendatamaar/arcana/internal/helper"
 	"github.com/brendatamaar/arcana/internal/logging"
 	"github.com/brendatamaar/arcana/internal/metrics"
@@ -50,6 +51,13 @@ func newServeCommand() *cobra.Command {
 		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		// Before anything else in data_dir: a second server would take this one's sandboxes for
+		// leftovers and remove them.
+		locks, err := filelock.AcquireServe(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = locks.Close() }()
 		database, err := store.Open(ctx, filepath.Join(cfg.DataDir, "arcana.db"))
 		if err != nil {
 			return err
@@ -100,6 +108,10 @@ func newServeCommand() *cobra.Command {
 			bus = events.NewBus(orchestrator.SystemClock{}, cfg.UI.EventBuffer, maxEventSubscribers)
 			lifecycle.WithEvents(bus)
 		}
+		lifecycle.WithLogger(logger)
+		// Reconcile may leave destroys running. They must end before the driver and the database
+		// close, also when a later startup step fails.
+		defer lifecycle.StopDestroys(context.WithoutCancel(ctx))
 		if err = lifecycle.Reconcile(ctx); err != nil {
 			return fmt.Errorf("startup reconciliation: %w", err)
 		}

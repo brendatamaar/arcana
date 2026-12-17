@@ -125,6 +125,16 @@ func (a *destroyAttempt) wait(ctx context.Context) error {
 	}
 }
 
+// result returns the outcome so far; an attempt still running has not succeeded.
+func (a *destroyAttempt) result() error {
+	select {
+	case <-a.done:
+		return a.err
+	default:
+		return errDestroyTimeout
+	}
+}
+
 func waitDestroys(ctx context.Context, attempts []*destroyAttempt) error {
 	var result error
 	for _, attempt := range attempts {
@@ -138,11 +148,7 @@ func (s *Service) startRowDestroy(ctx context.Context, row db.Sandbox) *destroyA
 	return s.startDestroy(ctx, row.ID, row.ContainerID.String, func(ctx context.Context) error {
 		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		event := DestroyedInstance
-		if row.EndReason.String == "ttl" || row.EndReason.String == "idle" {
-			event = ExpiredInstance
-		}
-		_, err := s.transition(finishCtx, row, event, row.EndReason.String, "")
+		_, err := s.transition(finishCtx, row, endEvent(row.EndReason.String), row.EndReason.String, "")
 		if errors.Is(err, ErrNotRunning) {
 			current, getErr := s.Get(finishCtx, auth.Principal{Admin: true}, row.ID)
 			if getErr == nil && terminal(Phase(current.State)) {
@@ -186,11 +192,15 @@ func (s *Service) unrecordedDestroys() map[string]string {
 // cancelLateDestroys gives up on attempts past their timeout. A cancelled call that returns frees
 // its slot for a retry; one that does not return keeps it.
 func (s *Service) cancelLateDestroys(now time.Time) {
+	s.giveUpDestroys(func(attempt *destroyAttempt) bool { return now.Sub(attempt.started) >= destroyTimeout })
+}
+
+func (s *Service) giveUpDestroys(late func(*destroyAttempt) bool) {
 	r := &s.destroys
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for id, attempt := range r.attempts {
-		if !attempt.isLate && now.Sub(attempt.started) >= destroyTimeout {
+		if !attempt.isLate && late(attempt) {
 			attempt.isLate = true
 			r.failing[id] = errDestroyTimeout
 			close(attempt.late)
@@ -245,6 +255,18 @@ func (s *Service) forgetFailures(candidates []string, due []db.Sandbox) {
 			delete(r.failing, id)
 		}
 	}
+}
+
+// StopDestroys ends the destroys that Reconcile left running, for a server that stops before it
+// served. Shutdown does the same for one that did.
+func (s *Service) StopDestroys(ctx context.Context) {
+	s.destroys.mu.Lock()
+	running := len(s.destroys.attempts)
+	s.destroys.mu.Unlock()
+	if running > 0 {
+		s.logger.WarnContext(ctx, "stopping with unfinished sandbox destroys; the next start resumes them", "count", running)
+	}
+	s.stopDestroys(ctx)
 }
 
 // stopDestroys cancels every attempt and gives them a short time to return. Their rows stay

@@ -100,6 +100,19 @@ def main():
     check(config["server"]["destroy_on_shutdown"] is False, "sandboxes survive an Arcana restart")
     check("checksum/config" in deploy["spec"]["template"]["metadata"]["annotations"], "a config change restarts the pod")
 
+    # A start may take 210 s, plus 40 s for every four sandboxes whose proxy is restarted. The probe
+    # must not end it earlier: a restart loop would never let a slow start finish.
+    startup, liveness = container["startupProbe"], container["livenessProbe"]
+    check(startup["httpGet"] == liveness["httpGet"], "the startup probe asks the health endpoint")
+    check(startup["periodSeconds"] * startup["failureThreshold"] == 410, "the startup probe allows 410 s for 20 sandboxes")
+    check((liveness["initialDelaySeconds"], liveness["periodSeconds"], liveness["failureThreshold"]) == (30, 20, 3), "the liveness probe is unchanged")
+    for sandboxes, seconds in ((1, 250), (4, 250), (5, 290), (100, 1210)):
+        scaled, err = render("--set", f"config.limits.max_sandboxes={sandboxes}", "--set", "config.limits.max_sandboxes_per_key=1")
+        check(scaled is not None, "render with max_sandboxes failed: " + err)
+        if scaled:
+            probe = by_kind(scaled, "Deployment")["spec"]["template"]["spec"]["containers"][0]["startupProbe"]
+            check(probe["periodSeconds"] * probe["failureThreshold"] == seconds, f"the startup probe allows {seconds} s for {sandboxes} sandboxes")
+
     service = by_kind(docs, "Service")
     check(service["spec"]["type"] == "ClusterIP", "ClusterIP by default")
     check([p["name"] for p in service["spec"]["ports"]] == ["api"], "metrics are not exposed by default")

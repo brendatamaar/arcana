@@ -261,7 +261,7 @@ func sandboxOfNetns(name string) (string, bool) {
 
 // pruneNetworks runs at startup before admission. Networks of kept allowlist sandboxes keep their namespaces and
 // get a new proxy (its token died with the old process); everything else this installation left behind goes.
-func (d *Driver) pruneNetworks(ctx context.Context, keep map[string]bool) error {
+func (d *Driver) pruneNetworks(ctx context.Context, keep, busy map[string]bool) error {
 	if d.cfg.Network == nil || d.host == nil {
 		return nil
 	}
@@ -288,7 +288,7 @@ func (d *Driver) pruneNetworks(ctx context.Context, keep map[string]bool) error 
 	seen := map[string]bool{}
 	for _, name := range names {
 		sandbox, ok := sandboxOfNetns(name)
-		if !ok || seen[sandbox] {
+		if !ok || seen[sandbox] || busy[sandbox] {
 			continue
 		}
 		seen[sandbox] = true
@@ -309,7 +309,7 @@ func (d *Driver) pruneNetworks(ctx context.Context, keep map[string]bool) error 
 	// Proxy containers whose sandbox is gone (a crash after the sandbox container went, before the proxy did).
 	for _, c := range containers {
 		sandbox, ok := sandboxOfNetns(c.ID)
-		if !ok || !strings.HasPrefix(c.ID, proxyPrefix) || c.Labels["arcana.proxy"] != "true" || c.Labels["arcana.instance"] != d.cfg.InstallID {
+		if !ok || busy[sandbox] || !strings.HasPrefix(c.ID, proxyPrefix) || c.Labels["arcana.proxy"] != "true" || c.Labels["arcana.instance"] != d.cfg.InstallID {
 			continue
 		}
 		if _, wanted := allowFor[sandbox]; !wanted {

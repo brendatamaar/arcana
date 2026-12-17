@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -77,6 +78,8 @@ type Service struct {
 	destroys    destroyRegistry
 	events      *events.Bus
 	tails       *events.Tails
+	startup     startupLimits
+	logger      *slog.Logger
 }
 
 // New constructs an orchestrator with independent operator configuration.
@@ -95,8 +98,11 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry()}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
 }
+
+// WithLogger sets where startup reports what it could not finish. Call it before Reconcile.
+func (s *Service) WithLogger(logger *slog.Logger) { s.logger = logger }
 
 // Create reserves quota before starting the instance and persists every outcome.
 // With FromSnapshot set it also restores the snapshot into /workspace; a failed restore

@@ -136,6 +136,13 @@ func (e *auditEngine) serve() http.Handler {
 				items = append(items, map[string]any{"Id": name, "Name": name, "Labels": labels})
 			}
 			send(200, items)
+		case r.Method == "GET" && strings.HasPrefix(p, "/networks/"):
+			name := strings.TrimPrefix(p, "/networks/")
+			if labels, ok := e.networks[name]; ok {
+				send(200, map[string]any{"Id": name, "Name": name, "Labels": labels})
+				return
+			}
+			send(404, map[string]string{"message": "not found"})
 		case r.Method == "DELETE" && strings.HasPrefix(p, "/networks/"):
 			if e.networkRemoveFail {
 				send(500, map[string]string{"message": "injected network remove failure"})
@@ -212,7 +219,7 @@ func TestAudit_Docker_PruneOrphansCleansUnownedVolumeNetworkProxy(t *testing.T) 
 	}
 	defer func() { _ = driver.Close() }()
 
-	if err := driver.PruneOrphans(context.Background(), map[string]bool{ownedID: true}); err != nil {
+	if err := driver.PruneOrphans(context.Background(), map[string]bool{ownedID: true}, nil); err != nil {
 		t.Fatalf("PruneOrphans failed: %v", err)
 	}
 

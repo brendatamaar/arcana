@@ -72,6 +72,22 @@ Values are in `deploy/helm/arcana/values.yaml`. `config` is Arcana's own configu
 needs `config.runtime.docker.allow_insecure_runtime: true`; the chart refuses runc without it. By default the
 egress proxy uses the same image as the server.
 
+## Upgrading
+
+The egress proxies run in the node's Docker Engine, not in Kubernetes. The kubelet pulls the new image for the
+pod only, so **pull it into the node's Docker before `helm upgrade`**:
+
+```sh
+docker pull ghcr.io/brendatamaar/arcana:<new version>    # on the node
+```
+
+Without it, and if a sandbox with network mode `allowlist` is running, the new pod refuses to start with
+`proxy image ... is not in Docker`. It changes nothing, and it starts by itself once the image is there.
+
+A start can take several minutes when Docker is slow. The chart's startup probe allows 210 seconds plus 40
+seconds for every four sandboxes in `config.limits.max_sandboxes` (410 seconds with the default of 20).
+Liveness and readiness checks begin after that. A healthy start is not slowed down.
+
 ## Troubleshooting
 
 Arcana checks its prerequisites before it listens, so a bad value shows up as a crash loop with a clear
@@ -79,6 +95,9 @@ message in `kubectl logs`:
 
 - `permission denied while trying to connect to the docker API`: `docker.socketGroup` is not the GID that owns
   the socket on the node.
+- `proxy image ... is not in Docker`: see Upgrading above.
+- `another arcana serve is already using data_dir`: another pod or a service on the node uses the same data
+  directory. A pod that is being replaced ends first, so this clears by itself after a forced deletion.
 - `creating database: open ...: permission denied`: the data directory on the node is not owned by
   `user.uid`/`user.gid` (it must exist and be writable by that user; the chart does not chown it).
 - A pod stuck `Pending` or `CreateContainerError` on a `hostPath`: the node lacks the data directory or the

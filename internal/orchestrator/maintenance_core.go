@@ -1,6 +1,12 @@
 package orchestrator
 
-import "time"
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
 
 type expirySnapshot struct {
 	phase             Phase
@@ -46,4 +52,29 @@ func reconcileDecision(phase Phase, present, interrupted bool) reconcileAction {
 		return removeInterrupted
 	}
 	return keepInstance
+}
+
+// endEvent is the last transition of a sandbox whose destroy was recorded with this reason.
+func endEvent(reason string) Event {
+	switch reason {
+	case "ttl", "idle":
+		return ExpiredInstance
+	case "lost":
+		return LostInstance
+	}
+	return DestroyedInstance
+}
+
+// proxyDecision interprets the restart of all egress proxies at startup. A few failures end those
+// sandboxes. If every restart failed, the cause is probably shared, so it must not end any.
+func proxyDecision(tried int, failed map[string]error) (lost []string, err error) {
+	lost = slices.Sorted(maps.Keys(failed))
+	if len(lost) == 0 || len(lost) < tried {
+		return lost, nil
+	}
+	details := make([]string, 0, len(lost))
+	for _, id := range lost {
+		details = append(details, fmt.Sprintf("%s: %v", id, failed[id]))
+	}
+	return nil, fmt.Errorf("no egress proxy could be restarted, so no sandbox was ended (%s)", strings.Join(details, "; "))
 }
