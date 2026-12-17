@@ -79,7 +79,7 @@ func (d *Driver) createNetwork(ctx context.Context, spec runtime.Spec) (*network
 	if err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
-		return nil, errors.Join(err, d.removeProxy(cleanup, spec.SandboxID), func() error {
+		return nil, errors.Join(err, d.removeProxy(cleanup, spec.SandboxID, nil), func() error {
 			_, e := d.client.NetworkRemove(cleanup, result.ID, client.NetworkRemoveOptions{})
 			return e
 		}())
@@ -96,7 +96,7 @@ func address(subnet netip.Prefix, offset int) string {
 }
 
 func (d *Driver) startProxy(ctx context.Context, id string, subnet netip.Prefix, allow []string) (*networkState, error) {
-	if err := d.removeProxy(ctx, id); err != nil {
+	if err := d.removeProxy(ctx, id, nil); err != nil {
 		return nil, err
 	}
 	cfg := d.config.Network
@@ -129,7 +129,7 @@ func (d *Driver) startProxy(ctx context.Context, id string, subnet netip.Prefix,
 		return nil, err
 	}
 	if err = d.verifyProxyEndpoint(ctx, created.ID, networkName, subnet); err != nil {
-		return nil, errors.Join(err, d.removeProxy(ctx, id))
+		return nil, errors.Join(err, d.removeProxy(ctx, id, nil))
 	}
 	state := &networkState{id: id, subnet: subnet, token: token}
 	policy := netpolicy.Policy{SandboxID: id, Source: address(subnet, 2), Allow: allow}
@@ -189,7 +189,7 @@ func (d *Driver) DrainDecisions(ctx context.Context) error {
 	return nil
 }
 
-func (d *Driver) removeProxy(ctx context.Context, id string) error {
+func (d *Driver) removeProxy(ctx context.Context, id string, allow permission) error {
 	name := sandboxName(id) + "-proxy"
 	found, err := d.client.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	if errdefs.IsNotFound(err) {
@@ -202,7 +202,10 @@ func (d *Driver) removeProxy(ctx context.Context, id string) error {
 	if !d.ownsResource(labels, id) || labels["arcana.proxy"] != "true" {
 		return errors.New("proxy ownership mismatch")
 	}
-	_, err = d.client.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+	if err = allow.ask(ctx, labels); err != nil {
+		return fmt.Errorf("proxy not removed: %w", err)
+	}
+	_, err = d.client.ContainerRemove(ctx, found.Container.ID, client.ContainerRemoveOptions{Force: true})
 	if errdefs.IsNotFound(err) {
 		return nil
 	}
@@ -221,29 +224,35 @@ func (d *Driver) unused(ctx context.Context, id string) error {
 		return fmt.Errorf("checking for containers of the sandbox: %w", err)
 	}
 	for _, item := range result.Items {
-		if d.ownsResource(item.Labels, id) && item.Labels["arcana.sandbox_id"] == id && item.Labels["arcana.proxy"] != "true" {
+		if d.ownsResource(item.Labels, id) && item.Labels["arcana.proxy"] != "true" {
 			return errInUse
 		}
 	}
 	return nil
 }
 
-// removeNetwork removes the proxy and the network of a sandbox. With check it removes neither while
-// a container of the sandbox exists, and looks again immediately before the network goes.
-func (d *Driver) removeNetwork(ctx context.Context, id string, check bool) error {
+// removeNetwork removes the proxy and the network of a sandbox and reports whether it deleted a
+// network. With check it removes neither while a container of the sandbox exists, and looks again
+// immediately before the network goes.
+func (d *Driver) removeNetwork(ctx context.Context, id string, check bool, allow permission) (bool, error) {
 	name := sandboxName(id) + "-net"
 	found, err := d.client.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 	exists := err == nil
 	if err != nil && !errdefs.IsNotFound(err) {
-		return err
+		return false, err
 	}
-	if exists && (!d.ownsResource(found.Network.Labels, id) || found.Network.Labels["arcana.sandbox_id"] != id) {
-		return errors.New("network ownership mismatch")
+	labels := found.Network.Labels
+	if exists && !d.ownsResource(labels, id) {
+		return false, errors.New("network ownership mismatch")
 	}
 	if exists && check {
 		if err = d.unused(ctx, id); err != nil {
-			return err
+			return false, err
 		}
+	}
+	// Asked here too, because forgetting the proxy below would end its event stream.
+	if err = allow.ask(ctx, labels); err != nil {
+		return false, fmt.Errorf("network not removed: %w", err)
 	}
 	d.networkMu.Lock()
 	state := d.networks[id]
@@ -251,21 +260,25 @@ func (d *Driver) removeNetwork(ctx context.Context, id string, check bool) error
 	d.networkMu.Unlock()
 	if state != nil {
 		if err = d.drainOne(ctx, state); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if err = d.removeProxy(ctx, id); err != nil || !exists {
-		return err
+	if err = d.removeProxy(ctx, id, allow); err != nil || !exists {
+		return false, err
 	}
 	if check {
 		if err = d.unused(ctx, id); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if _, err = d.client.NetworkRemove(ctx, found.Network.ID, client.NetworkRemoveOptions{}); errdefs.IsNotFound(err) {
-		return nil
+	if err = allow.ask(ctx, labels); err != nil {
+		return false, fmt.Errorf("network not removed: %w", err)
 	}
-	return err
+	_, err = d.client.NetworkRemove(ctx, found.Network.ID, client.NetworkRemoveOptions{})
+	if errdefs.IsNotFound(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // drainOne flushes a final batch before destroying a healthy proxy.

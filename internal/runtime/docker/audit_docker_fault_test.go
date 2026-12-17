@@ -22,6 +22,14 @@ type auditEngine struct {
 	volumeRemoveFail     bool
 	networkRemoveFail    bool
 	containerRemoveReply bool // deletes container then returns 500 (reply lost)
+	ids                  bool // containers and networks have IDs that differ from their names
+}
+
+func (e *auditEngine) objectID(name string) string {
+	if e.ids {
+		return "id-" + name
+	}
+	return name
 }
 
 func newAuditEngine() *auditEngine {
@@ -94,18 +102,18 @@ func (e *auditEngine) serve() http.Handler {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			e.containers[name] = req.Labels
-			send(201, map[string]any{"Id": name, "Warnings": []string{}})
+			send(201, map[string]any{"Id": e.objectID(name), "Warnings": []string{}})
 		case r.Method == "GET" && p == "/containers/json":
 			items := make([]any, 0, len(e.containers))
 			for name, labels := range e.containers {
-				items = append(items, map[string]any{"Id": name, "Labels": labels, "State": "running"})
+				items = append(items, map[string]any{"Id": e.objectID(name), "Names": []string{"/" + name}, "Labels": labels, "State": "running"})
 			}
 			send(200, items)
 		case r.Method == "GET" && strings.HasSuffix(p, "/json") && strings.HasPrefix(p, "/containers/"):
-			id := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/json")
+			id := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/json"), "id-")
 			if labels, ok := e.containers[id]; ok {
 				send(200, map[string]any{
-					"Id":     id,
+					"Id":     e.objectID(id),
 					"Config": map[string]any{"Labels": labels},
 					"State":  map[string]any{"Running": true},
 				})
@@ -119,7 +127,7 @@ func (e *auditEngine) serve() http.Handler {
 			}
 			send(204, nil)
 		case r.Method == "DELETE" && strings.HasPrefix(p, "/containers/"):
-			id := strings.TrimPrefix(p, "/containers/")
+			id := strings.TrimPrefix(strings.TrimPrefix(p, "/containers/"), "id-")
 			if _, ok := e.containers[id]; !ok {
 				send(404, map[string]string{"message": "not found"})
 				return
@@ -133,13 +141,13 @@ func (e *auditEngine) serve() http.Handler {
 		case r.Method == "GET" && p == "/networks":
 			items := make([]any, 0, len(e.networks))
 			for name, labels := range e.networks {
-				items = append(items, map[string]any{"Id": name, "Name": name, "Labels": labels})
+				items = append(items, map[string]any{"Id": e.objectID(name), "Name": name, "Labels": labels})
 			}
 			send(200, items)
 		case r.Method == "GET" && strings.HasPrefix(p, "/networks/"):
-			name := strings.TrimPrefix(p, "/networks/")
+			name := strings.TrimPrefix(strings.TrimPrefix(p, "/networks/"), "id-")
 			if labels, ok := e.networks[name]; ok {
-				send(200, map[string]any{"Id": name, "Name": name, "Labels": labels})
+				send(200, map[string]any{"Id": e.objectID(name), "Name": name, "Labels": labels})
 				return
 			}
 			send(404, map[string]string{"message": "not found"})
@@ -148,7 +156,7 @@ func (e *auditEngine) serve() http.Handler {
 				send(500, map[string]string{"message": "injected network remove failure"})
 				return
 			}
-			name := strings.TrimPrefix(p, "/networks/")
+			name := strings.TrimPrefix(strings.TrimPrefix(p, "/networks/"), "id-")
 			if _, ok := e.networks[name]; !ok {
 				send(404, map[string]string{"message": "not found"})
 				return

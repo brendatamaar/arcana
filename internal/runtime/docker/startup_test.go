@@ -32,9 +32,11 @@ type startupEngine struct {
 	states  map[string]string
 	noImage bool
 	hook    func(w http.ResponseWriter, method, path string) bool
-	outage  atomic.Int32 // 0 answers, 1 refuses every request, 2 hangs
-	callsMu sync.Mutex
-	calls   []string
+	// hookRequest is hook for a test that needs the whole request.
+	hookRequest func(w http.ResponseWriter, r *http.Request, path string) bool
+	outage      atomic.Int32 // 0 answers, 1 refuses every request, 2 hangs
+	callsMu     sync.Mutex
+	calls       []string
 }
 
 var apiVersion = regexp.MustCompile(`^/v[0-9.]+`)
@@ -60,7 +62,7 @@ func startupFixture(t *testing.T) (*startupEngine, *Driver) {
 			<-r.Context().Done()
 			return
 		}
-		if engine.hook != nil && engine.hook(w, r.Method, path) {
+		if engine.hook != nil && engine.hook(w, r.Method, path) || engine.hookRequest != nil && engine.hookRequest(w, r, path) {
 			return
 		}
 		switch {
@@ -80,7 +82,7 @@ func startupFixture(t *testing.T) (*startupEngine, *Driver) {
 					state = "running"
 				}
 				if state == "running" || r.URL.Query().Get("all") == "1" {
-					items = append(items, map[string]any{"Id": name, "Names": []string{"/" + name}, "Labels": labels, "State": state})
+					items = append(items, map[string]any{"Id": engine.objectID(name), "Names": []string{"/" + name}, "Labels": labels, "State": state})
 				}
 			}
 			engine.mu.Unlock()
@@ -582,7 +584,7 @@ func TestRemoveProxy_AlreadyGone(t *testing.T) {
 		}
 		return false
 	}
-	if err := driver.removeProxy(t.Context(), sandboxA); err != nil {
+	if err := driver.removeProxy(t.Context(), sandboxA, nil); err != nil {
 		t.Fatal(err)
 	}
 }

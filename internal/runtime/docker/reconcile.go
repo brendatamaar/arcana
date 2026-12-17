@@ -230,7 +230,7 @@ func (d *Driver) listLeftovers(ctx context.Context) (map[string]*leftover, error
 // pruneSandbox stops at the first error, so nothing is removed from under a container that exists.
 func (d *Driver) pruneSandbox(ctx context.Context, id string, found leftover) error {
 	if found.network || found.proxy {
-		if err := d.removeNetwork(ctx, id, true); err != nil {
+		if _, err := d.removeNetwork(ctx, id, true, nil); err != nil {
 			return fmt.Errorf("removing its network: %w", err)
 		}
 		if found.network && d.config.OnOrphan != nil {
@@ -249,6 +249,8 @@ func (d *Driver) pruneSandbox(ctx context.Context, id string, found leftover) er
 	return nil
 }
 
+// ownsResource reports whether the labels say that a resource belongs to this sandbox of this
+// installation.
 func (d *Driver) ownsResource(labels map[string]string, id string) bool {
-	return validSandboxID(id) && labels["arcana.managed"] == "true" && labels["arcana.instance"] == d.config.InstallID
+	return validSandboxID(id) && labels["arcana.managed"] == "true" && labels["arcana.instance"] == d.config.InstallID && labels["arcana.sandbox_id"] == id
 }

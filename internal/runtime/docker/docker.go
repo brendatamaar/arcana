@@ -246,7 +246,11 @@ func (d *Driver) createOptions(spec runtime.Spec) client.ContainerCreateOptions 
 	if spec.WorkspaceBackend == "tmpfs" {
 		host.Tmpfs["/workspace"] = fmt.Sprintf("rw,exec,nosuid,nodev,size=%d,uid=1000,gid=1000,mode=0755", spec.Resources.DiskMB*megabyte)
 	} else {
-		host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeVolume, Source: sandboxName(spec.SandboxID) + "-ws", Target: "/workspace"})
+		host.Mounts = append(host.Mounts, mount.Mount{
+			Type: mount.TypeVolume, Source: sandboxName(spec.SandboxID) + "-ws", Target: "/workspace",
+			// Docker creates the volume again if it is gone by then. With our labels the sweep finds it.
+			VolumeOptions: &mount.VolumeOptions{Labels: d.labels(spec)},
+		})
 	}
 	return client.ContainerCreateOptions{Name: sandboxName(spec.SandboxID), Config: &container.Config{Image: spec.Image, User: "1000:1000", WorkingDir: workdir, Env: env, Labels: labels, Entrypoint: []string{"/bin/sleep"}, Cmd: []string{"infinity"}, NetworkDisabled: true, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}, HostConfig: host}
 }
@@ -317,7 +321,8 @@ func (d *Driver) Create(ctx context.Context, spec runtime.Spec) (instance runtim
 				defer cancel()
 				// No network check here: a container of this ID can only be the one that this create
 				// made and failed to start, and nothing would try again later.
-				resultErr = errors.Join(resultErr, d.removeNetwork(cleanup, spec.SandboxID, false))
+				_, networkErr := d.removeNetwork(cleanup, spec.SandboxID, false, nil)
+				resultErr = errors.Join(resultErr, networkErr)
 			}
 		}()
 		options.Config.NetworkDisabled = false
@@ -371,43 +376,8 @@ func (d *Driver) Destroy(ctx context.Context, id string) error {
 	if !valid {
 		return runtime.NotFound{ID: id}
 	}
-	inspected, err := d.inspect(ctx, id)
-	var missing runtime.NotFound
-	if err != nil && inspected.Config != nil {
-		return err
-	}
-	if err != nil && !errors.As(err, &missing) {
-		return err
-	}
-	if err == nil {
-		if inspected.Config.Labels["arcana.sandbox_id"] != sandboxID {
-			return runtime.NotFound{ID: id}
-		}
-		if _, err = d.client.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("destroying sandbox container: %w", err)
-		}
-	}
-	d.cancelSessions(id)
-	if d.config.Network != nil {
-		if err := d.removeNetwork(ctx, sandboxID, true); err != nil {
-			return err
-		}
-	}
-	workspace := id + "-ws"
-	volume, err := d.client.VolumeInspect(ctx, workspace, client.VolumeInspectOptions{})
-	if errdefs.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspecting workspace volume: %w", err)
-	}
-	if volume.Volume.Labels["arcana.managed"] != "true" || volume.Volume.Labels["arcana.instance"] != d.config.InstallID || volume.Volume.Labels["arcana.sandbox_id"] != sandboxID {
-		return runtime.NotFound{ID: id}
-	}
-	if _, err = d.client.VolumeRemove(ctx, workspace, client.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("removing workspace volume: %w", err)
-	}
-	return nil
+	_, err := d.remove(ctx, sandboxID, nil)
+	return err
 }
 
 // List returns a bounded set of this installation's managed containers.
@@ -428,7 +398,7 @@ func (d *Driver) List(ctx context.Context) ([]runtime.Instance, error) {
 		if !validSandboxID(sandboxID) || item.Labels["arcana.managed"] != "true" || item.Labels["arcana.instance"] != d.config.InstallID {
 			continue
 		}
-		instances = append(instances, runtime.Instance{ID: sandboxName(sandboxID), SandboxID: sandboxID, Labels: maps.Clone(item.Labels), Stopped: string(item.State) != "running"})
+		instances = append(instances, runtime.Instance{ID: sandboxName(sandboxID), SandboxID: sandboxID, Labels: maps.Clone(item.Labels), Stopped: string(item.State) != "running", Undetermined: !d.determined("container", item.Labels, containerNames(item.Names))})
 	}
 	return instances, nil
 }

@@ -52,6 +52,9 @@ type Instance struct {
 	SandboxID string
 	Labels    map[string]string
 	Stopped   bool
+	// Undetermined means that its name or labels are not what this version creates. It must not be
+	// removed only because it has no record.
+	Undetermined bool
 }
 
 // ExecRequest contains an explicit argv invocation; shells are resolved by the orchestrator.
@@ -117,6 +120,27 @@ func (e Unsupported) Error() string { return "unsupported runtime feature: " + e
 type BoundedCreator interface {
 	// BoundedCreate only marks the driver.
 	BoundedCreate()
+}
+
+// Sweeper is implemented by drivers whose leaked resources can be removed while the server runs.
+type Sweeper interface {
+	// ListManaged returns the sandboxes that have a resource of any kind. An error means that the
+	// result must not be used.
+	ListManaged(ctx context.Context) (Managed, error)
+	// Reclaim removes everything that is left of one sandbox and returns the kinds that it removed:
+	// container, network or volume. It calls allow immediately before each delete and stops if allow
+	// returns an error.
+	Reclaim(ctx context.Context, sandboxID string, allow func(context.Context) error) ([]string, error)
+}
+
+// Managed is what Sweeper.ListManaged found.
+type Managed struct {
+	SandboxIDs []string
+	// Undetermined describes resources of this installation whose owner is unclear, because a label is
+	// missing or unexpected. They are reported and never removed.
+	Undetermined []string
+	// Truncated means that there were too many to list them all.
+	Truncated bool
 }
 
 // Checker is implemented by drivers that can verify their own prerequisites (the endpoint is reachable,
