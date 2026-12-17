@@ -98,25 +98,32 @@ type Invalid struct{ Field string }
 
 func (e Invalid) Error() string { return "invalid runtime field: " + e.Field }
 
-// Leftovers reports resources that a startup cleanup could not remove. They are not in use, so they
-// do not stop startup.
-type Leftovers struct{ Err error }
-
-func (e Leftovers) Error() string { return "resources not removed: " + e.Err.Error() }
-
-func (e Leftovers) Unwrap() error { return e.Err }
-
 // Unsupported means a requested runtime capability is unavailable.
 type Unsupported struct{ Feature string }
 
 func (e Unsupported) Error() string { return "unsupported runtime feature: " + e.Feature }
 
-// BoundedCreator is implemented by drivers whose Create may be given up on. The orchestrator then
-// cancels a create at its deadline and returns without waiting for it. After a failed write it
-// re-reads the sandbox record before it destroys anything. Other drivers are called as before.
-type BoundedCreator interface {
-	// BoundedCreate only marks the driver.
-	BoundedCreate()
+// Sweeper is implemented by drivers whose leaked resources can be removed while the server runs. The
+// orchestrator may then also give up on a Create: it cancels it at its deadline and returns without
+// waiting for it, because the sweep finds what appears later. Other drivers are called as before.
+type Sweeper interface {
+	// ListManaged returns the sandboxes that have a resource of any kind. An error means that the
+	// result must not be used.
+	ListManaged(ctx context.Context) (Managed, error)
+	// Reclaim removes everything that is left of one sandbox and returns the kinds that it removed:
+	// container, network or volume. It calls allow immediately before each delete and stops if allow
+	// returns an error.
+	Reclaim(ctx context.Context, sandboxID string, allow func(context.Context) error) ([]string, error)
+}
+
+// Managed is what Sweeper.ListManaged found.
+type Managed struct {
+	SandboxIDs []string
+	// Undetermined describes resources of this installation whose owner is unclear, because a label is
+	// missing or unexpected. They are reported and never removed.
+	Undetermined []string
+	// Truncated means that there were too many to list them all.
+	Truncated bool
 }
 
 // Checker is implemented by drivers that can verify their own prerequisites (the endpoint is reachable,

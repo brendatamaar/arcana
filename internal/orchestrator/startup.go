@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/runtime"
@@ -13,9 +14,9 @@ import (
 
 // startupLimits bound the runtime calls of Reconcile. They use the wall clock and never decide what
 // is deleted. The Helm startup probe is computed from them.
-type startupLimits struct{ list, destroys, prune time.Duration }
+type startupLimits struct{ list, destroys, prune, sweep time.Duration }
 
-var defaultStartupLimits = startupLimits{list: 15 * time.Second, destroys: 20 * time.Second, prune: time.Minute}
+var defaultStartupLimits = startupLimits{list: 15 * time.Second, destroys: 20 * time.Second, prune: time.Minute, sweep: 20 * time.Second}
 
 // proxyRestorer is implemented by drivers whose egress proxies are restarted before any decision is
 // recorded. failed holds the sandboxes whose proxy does not work after a second try although the
@@ -24,8 +25,8 @@ type proxyRestorer interface {
 	RestoreProxies(ctx context.Context, keep map[string]bool) (tried int, failed map[string]error, err error)
 }
 
-// orphanPruner removes resources that no sandbox owns. It must not touch a busy sandbox, whose own
-// destroy removes the rest. runtime.Leftovers does not stop startup; any other error does.
+// orphanPruner is the cleanup of drivers without a sweep. It removes resources that no sandbox owns. It
+// must not touch a busy sandbox, whose own destroy removes the rest. An error stops startup.
 type orphanPruner interface {
 	PruneOrphans(ctx context.Context, keep, busy map[string]bool) error
 }
@@ -53,11 +54,13 @@ type startupDestroy struct {
 // runtime call that hangs cannot keep the API closed.
 func (s *Service) Reconcile(ctx context.Context) error {
 	listCtx, cancel := context.WithTimeout(ctx, s.startup.list)
+	defer cancel()
 	instances, err := s.driver.List(listCtx)
-	cancel()
 	if err != nil {
 		return fmt.Errorf("listing existing sandboxes: %w", err)
 	}
+	removable := s.removableAtStartup(listCtx)
+	cancel()
 	byID := make(map[string]runtime.Instance, len(instances))
 	for _, instance := range instances {
 		byID[instance.SandboxID] = instance
@@ -78,17 +81,20 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		destroys = append(destroys, &startupDestroy{sandboxID: row.ID, start: func() *destroyAttempt { return s.startRowDestroy(ctx, row) }})
 		delete(byID, row.ID)
 	}
-	for id, instance := range byID {
-		if !plan.keep[id] {
-			destroys = append(destroys, &startupDestroy{sandboxID: id, start: func() *destroyAttempt { return s.startInstanceDestroy(ctx, instance) }})
-		}
+	unowned, err := s.unownedInstances(ctx, byID, removable)
+	if err != nil {
+		return fmt.Errorf("reading records: %w", err)
+	}
+	for _, instance := range unowned {
+		delete(byID, instance.SandboxID)
+		destroys = append(destroys, &startupDestroy{sandboxID: instance.SandboxID, start: func() *destroyAttempt { return s.startInstanceDestroy(ctx, instance) }})
 	}
 	busy := s.finishDestroys(ctx, destroys)
 	if err = ctx.Err(); err != nil {
 		return err
 	}
 	for _, instance := range instances {
-		if !plan.keep[instance.SandboxID] {
+		if _, left := byID[instance.SandboxID]; !left {
 			detail := map[string]any{"kind": "container"}
 			if busy[instance.SandboxID] {
 				detail["pending"] = true // not removed yet
@@ -99,7 +105,42 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err = s.pruneSnapshots(ctx); err != nil {
 		return fmt.Errorf("pruning snapshot files: %w", err)
 	}
-	return s.pruneOrphans(ctx, plan.keep, busy)
+	if err = s.pruneOrphans(ctx, plan.keep, busy); err != nil {
+		return err
+	}
+	s.startupSweep(ctx)
+	return ctx.Err()
+}
+
+// removableAtStartup returns a check for the sandboxes that startup may destroy because they have no
+// record. With a driver that has a sweep it follows the sweep's rules: nothing while doctor runs, because
+// one may be its test sandbox, nothing if the resources could not all be listed, and no sandbox with a
+// resource that has unexpected labels. startupSweep reports the reason and the running sweep tries again.
+func (s *Service) removableAtStartup(ctx context.Context) func(id string) bool {
+	driver, ok := s.driver.(runtime.Sweeper)
+	if !ok {
+		return func(string) bool { return true }
+	}
+	found, err := driver.ListManaged(ctx)
+	if err != nil || found.Truncated || s.sweep.doctorIdle() != nil {
+		return func(string) bool { return false }
+	}
+	return func(id string) bool { return slices.Contains(found.SandboxIDs, id) }
+}
+
+// unownedInstances returns the removable instances without an active record.
+func (s *Service) unownedInstances(ctx context.Context, instances map[string]runtime.Instance, removable func(id string) bool) ([]runtime.Instance, error) {
+	var result []runtime.Instance
+	for id, instance := range instances {
+		owned, err := s.hasOwner(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !owned && removable(id) {
+			result = append(result, instance)
+		}
+	}
+	return result, nil
 }
 
 func (s *Service) planReconcile(ctx context.Context, instances map[string]runtime.Instance) (reconcilePlan, error) {
@@ -230,11 +271,5 @@ func (s *Service) pruneOrphans(ctx context.Context, keep, busy map[string]bool) 
 	}
 	pruneCtx, cancel := context.WithTimeout(ctx, s.startup.prune)
 	defer cancel()
-	err := pruner.PruneOrphans(pruneCtx, keep, busy)
-	var leftovers runtime.Leftovers
-	if errors.As(err, &leftovers) && ctx.Err() == nil {
-		s.logger.WarnContext(ctx, "startup cleanup is incomplete; the next start tries again", "error", err)
-		return nil
-	}
-	return err
+	return pruner.PruneOrphans(pruneCtx, keep, busy)
 }

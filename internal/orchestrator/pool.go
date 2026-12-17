@@ -154,16 +154,16 @@ func (s *Service) drainPool(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	s.ownMu.Lock()
-	members := s.pool
-	s.pool = make(map[string][]runtime.Instance)
-	s.ownMu.Unlock()
+	now := s.clock.Now()
 	var attempts []*destroyAttempt
-	for _, items := range members {
+	s.ownMu.Lock()
+	for _, items := range s.pool {
 		for _, instance := range items {
-			attempts = append(attempts, s.startInstanceDestroy(ctx, instance))
+			attempts = append(attempts, s.startInstanceDestroyAt(ctx, now, instance))
 		}
 	}
+	s.pool = make(map[string][]runtime.Instance)
+	s.ownMu.Unlock()
 	return waitDestroys(ctx, attempts)
 }
 
@@ -179,14 +179,16 @@ func (s *Service) makePoolRoom(d *deadline, self *claim) error {
 	ending := s.unrecordedDestroys()
 	held, _ := s.heldCapacity(self, "")
 	full := int(active)+held >= s.cfg.Limits.MaxSandboxes
-	s.ownMu.Lock()
-	var evicted runtime.Instance
+	now := s.clock.Now()
+	var eviction *destroyAttempt
 	var evictedTemplate string
+	s.ownMu.Lock()
 	level := 0
 	if full {
 		for name, items := range s.pool {
 			if len(items) > 0 {
-				evicted = items[len(items)-1]
+				// In one step, so the member always has an owner.
+				eviction = s.startInstanceDestroyAt(ctx, now, items[len(items)-1])
 				evictedTemplate = name
 				s.pool[name] = items[:len(items)-1]
 				level = len(items) - 1
@@ -200,9 +202,9 @@ func (s *Service) makePoolRoom(d *deadline, self *claim) error {
 	}
 	cleanup, cancel := context.WithTimeout(d.limit, 10*time.Second)
 	defer cancel()
-	if evicted.ID != "" {
+	if eviction != nil {
 		s.publishPool(evictedTemplate, level)
-		return s.startInstanceDestroy(ctx, evicted).wait(cleanup)
+		return eviction.wait(cleanup)
 	}
 	// Nothing to evict, but an instance that is on its way out may free the slot.
 	for sandboxID, instance := range ending {

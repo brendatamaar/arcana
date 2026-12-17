@@ -47,8 +47,10 @@ A sandbox moves `creating` to `running`, then `destroying` to `destroyed`, or en
 Every transition is stored with a timestamp and a reason (`ttl`, `idle`, `exec_deadline`, `disk_quota`,
 `requested`, `lost`, `create_timeout`, ...), and the dashboard shows that history. Creating a sandbox reserves quota and a
 database row first, then starts the container; if the daemon crashes between the two, startup reconciliation
-finds the labelled container, volume or network and removes or fails it. What Docker refuses to
-remove at that moment is retried (containers) or logged and removed at the next start (volumes, networks).
+finds the labelled container, volume or network and removes or fails it. With
+Docker, a sweep does the same every minute while the server runs. It lists the resources first and then reads
+who owns them: active rows, creates in progress, warm-pool members and running destroys. Only what has no owner
+goes, and the owner is checked once more immediately before every single delete.
 
 With Docker, a create has two minutes. Then the caller gets an error and the row fails, but the create keeps
 its place in the limits until Docker has really stopped it.

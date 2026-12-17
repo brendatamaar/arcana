@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
-
-	"github.com/brendatamaar/arcana/internal/runtime"
 )
 
 const (
@@ -32,9 +30,11 @@ type startupEngine struct {
 	states  map[string]string
 	noImage bool
 	hook    func(w http.ResponseWriter, method, path string) bool
-	outage  atomic.Int32 // 0 answers, 1 refuses every request, 2 hangs
-	callsMu sync.Mutex
-	calls   []string
+	// hookRequest is hook for a test that needs the whole request.
+	hookRequest func(w http.ResponseWriter, r *http.Request, path string) bool
+	outage      atomic.Int32 // 0 answers, 1 refuses every request, 2 hangs
+	callsMu     sync.Mutex
+	calls       []string
 }
 
 var apiVersion = regexp.MustCompile(`^/v[0-9.]+`)
@@ -60,7 +60,7 @@ func startupFixture(t *testing.T) (*startupEngine, *Driver) {
 			<-r.Context().Done()
 			return
 		}
-		if engine.hook != nil && engine.hook(w, r.Method, path) {
+		if engine.hook != nil && engine.hook(w, r.Method, path) || engine.hookRequest != nil && engine.hookRequest(w, r, path) {
 			return
 		}
 		switch {
@@ -80,7 +80,7 @@ func startupFixture(t *testing.T) (*startupEngine, *Driver) {
 					state = "running"
 				}
 				if state == "running" || r.URL.Query().Get("all") == "1" {
-					items = append(items, map[string]any{"Id": name, "Names": []string{"/" + name}, "Labels": labels, "State": state})
+					items = append(items, map[string]any{"Id": engine.objectID(name), "Names": []string{"/" + name}, "Labels": labels, "State": state})
 				}
 			}
 			engine.mu.Unlock()
@@ -209,131 +209,6 @@ func TestNetworkCheck_ListErrorDeletesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, engine, map[string]string{sandboxA: ""})
-}
-
-// N1 to N4 in the startup cleanup, where the proxy stays as well.
-func TestPruneOrphans_NetworkCheck(t *testing.T) {
-	engine, driver := startupFixture(t)
-	engine.add(sandboxA)
-	engine.add(sandboxB)
-	engine.addContainer(sandboxA, "created")
-	engine.hook = func(w http.ResponseWriter, method, path string) bool {
-		if method == "DELETE" && path == "/volumes/"+sandboxName(sandboxA)+"-ws" {
-			w.WriteHeader(409)
-			return true
-		}
-		return false
-	}
-	err := driver.PruneOrphans(t.Context(), nil, nil)
-	var leftovers runtime.Leftovers
-	if !errors.As(err, &leftovers) || !strings.Contains(err.Error(), sandboxA) {
-		t.Fatal(err)
-	}
-	expect(t, engine, map[string]string{sandboxA: "cpnv", sandboxB: ""})
-	engine.hook = func(w http.ResponseWriter, _, path string) bool {
-		if path == "/containers/json" {
-			w.WriteHeader(500)
-			return true
-		}
-		return false
-	}
-	engine.add(sandboxB)
-	if err = driver.PruneOrphans(t.Context(), nil, nil); !errors.As(err, &leftovers) {
-		t.Fatal(err)
-	}
-	expect(t, engine, map[string]string{sandboxA: "cpnv", sandboxB: "pnv"})
-}
-
-// S1
-func TestPruneOrphans_BusyIsSkippedCompletely(t *testing.T) {
-	engine, driver := startupFixture(t)
-	for _, id := range []string{sandboxA, sandboxB, sandboxC} {
-		engine.add(id)
-	}
-	if err := driver.PruneOrphans(t.Context(), map[string]bool{sandboxC: true}, map[string]bool{sandboxA: true}); err != nil {
-		t.Fatal(err)
-	}
-	expect(t, engine, map[string]string{sandboxA: "pnv", sandboxB: "", sandboxC: "pnv"})
-	for _, call := range engine.calls {
-		if strings.HasPrefix(call, "POST") {
-			t.Fatal("cleanup must not restart a proxy:", call)
-		}
-	}
-}
-
-// S2
-func TestPruneOrphans_OneRefusedDeleteDoesNotStopTheOthers(t *testing.T) {
-	for _, refused := range []string{"/volumes/" + sandboxName(sandboxA) + "-ws", "/networks/" + sandboxName(sandboxA) + "-net", "/containers/" + sandboxName(sandboxA) + "-proxy"} {
-		t.Run(refused, func(t *testing.T) {
-			engine, driver := startupFixture(t)
-			for _, id := range []string{sandboxA, sandboxB, sandboxC} {
-				engine.add(id)
-			}
-			engine.hook = func(w http.ResponseWriter, method, path string) bool {
-				if method == "DELETE" && path == refused {
-					w.WriteHeader(409)
-					return true
-				}
-				return false
-			}
-			var leftovers runtime.Leftovers
-			if err := driver.PruneOrphans(t.Context(), nil, nil); !errors.As(err, &leftovers) || !strings.Contains(err.Error(), sandboxA) {
-				t.Fatal(err)
-			}
-			if engine.has(sandboxA) == "" {
-				t.Fatal("fixture: nothing was refused")
-			}
-			expect(t, engine, map[string]string{sandboxB: "", sandboxC: ""})
-		})
-	}
-}
-
-// S3: each sandbox has its own limit, several run at once and the whole call has a limit too.
-func TestPruneOrphans_HungDeletesEndWithinTheLimit(t *testing.T) {
-	engine, driver := startupFixture(t)
-	if driver.limits != defaultLimits || defaultLimits != (limits{list: 15 * time.Second, proxy: 20 * time.Second, check: 5 * time.Second, pruneAll: 20 * time.Second, pruneOne: 10 * time.Second}) {
-		t.Fatalf("the Helm startup probe is computed from these limits: %+v", driver.limits)
-	}
-	driver.limits.pruneOne, driver.limits.pruneAll = 200*time.Millisecond, 10*time.Second
-	ids := []string{sandboxA, sandboxB, sandboxC, "sbx_dddddddddddddddddddd", "sbx_eeeeeeeeeeeeeeeeeeee"}
-	for _, id := range ids {
-		engine.add(id)
-	}
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	var hung atomic.Int32
-	hung.Store(1)
-	engine.hook = func(_ http.ResponseWriter, method, path string) bool {
-		for _, id := range ids[:hung.Load()] {
-			if method == "DELETE" && path == "/volumes/"+sandboxName(id)+"-ws" {
-				<-release
-				return true
-			}
-		}
-		return false
-	}
-	var leftovers runtime.Leftovers
-	started := time.Now()
-	if err := driver.PruneOrphans(t.Context(), nil, nil); !errors.As(err, &leftovers) {
-		t.Fatal(err)
-	}
-	if took := time.Since(started); took > 5*time.Second {
-		t.Fatalf("one hung delete used the time of all: %s", took)
-	}
-	expect(t, engine, map[string]string{ids[0]: "v", ids[1]: "", ids[2]: "", ids[3]: "", ids[4]: ""})
-
-	hung.Store(int32(len(ids))) // #nosec G115 -- five
-	for _, id := range ids {
-		engine.add(id)
-	}
-	driver.limits.pruneOne, driver.limits.pruneAll = 10*time.Second, 200*time.Millisecond
-	started = time.Now()
-	if err := driver.PruneOrphans(t.Context(), nil, nil); !errors.As(err, &leftovers) {
-		t.Fatal(err)
-	}
-	if took := time.Since(started); took > 5*time.Second {
-		t.Fatalf("took %s", took)
-	}
 }
 
 // P1: nothing is touched before the image is known to exist.
@@ -582,7 +457,7 @@ func TestRemoveProxy_AlreadyGone(t *testing.T) {
 		}
 		return false
 	}
-	if err := driver.removeProxy(t.Context(), sandboxA); err != nil {
+	if err := driver.removeProxy(t.Context(), sandboxA, nil); err != nil {
 		t.Fatal(err)
 	}
 }

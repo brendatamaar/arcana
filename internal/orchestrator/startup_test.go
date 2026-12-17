@@ -100,7 +100,7 @@ func reconcile(t *testing.T, s *Service) error {
 
 func TestStartup_DefaultLimits(t *testing.T) {
 	s, _, _, _, _ := auditFixture(t)
-	if want := (startupLimits{list: 15 * time.Second, destroys: 20 * time.Second, prune: time.Minute}); s.startup != want {
+	if want := (startupLimits{list: 15 * time.Second, destroys: 20 * time.Second, prune: time.Minute, sweep: 20 * time.Second}); s.startup != want {
 		t.Fatalf("the Helm startup probe is computed from these limits: %+v", s.startup)
 	}
 }
@@ -427,22 +427,98 @@ func TestStartup_CancelledProxyStepEndsNothing(t *testing.T) {
 	}
 }
 
-// S2 at this level: leftovers are logged and startup continues; any other error still stops it.
-func TestStartup_LeftoversAreLogged(t *testing.T) {
+// A cleanup of a driver without a sweep that fails stops startup.
+func TestStartup_PruneErrorStops(t *testing.T) {
 	driver, _, restart := startupFixture(t, 0)
+	driver.prune = func(context.Context) error { return errors.New("broken") }
+	if err := reconcile(t, restart()); err == nil {
+		t.Fatal("other cleanup errors must stop startup")
+	}
+}
+
+// S2 and S3 at this level: leftovers that fail or hang are logged, startup continues within its limit,
+// and the running sweep tries again without waiting for the next minute.
+func TestStartup_IncompleteSweepDoesNotStopIt(t *testing.T) {
+	for _, mode := range []faultMode{faultFail, faultHang, faultDeaf} {
+		driver, _, restart := startupFixture(t, 0)
+		s := restart()
+		s.startup.sweep = 300 * time.Millisecond
+		var log bytes.Buffer
+		s.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))
+		release := make(chan struct{})
+		for i := range 5 {
+			driver.setDestroyFault("fake-"+orphan(i), mode, release, nil)
+		}
+		driver.beforeList = func() { // after startup has looked for containers, so only the sweep finds them
+			driver.beforeList = nil
+			for i := range 6 {
+				leak(t, driver.faultDriver, orphan(i))
+			}
+		}
+		if err := reconcile(t, s); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(log.String(), "startup cleanup is incomplete") || !strings.Contains(log.String(), "sbx_") {
+			t.Fatalf("not logged: %s", log.String())
+		}
+		if mode == faultFail && instances(t, driver.faultDriver) != 5 {
+			t.Fatal("one leftover that cannot be removed stopped the others")
+		}
+		for i := range 5 {
+			driver.setDestroyFault("fake-"+orphan(i), faultNone, nil, nil)
+		}
+		close(release)
+		eventually(t, "the cancelled removals", func() bool { return inFlight(s) == 0 })
+		ctx, stop := context.WithCancel(context.Background())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); s.Maintain(ctx, slog.New(slog.DiscardHandler)) }()
+		eventually(t, "the running sweep", func() bool { return instances(t, driver.faultDriver) == 0 })
+		stop()
+		waitSignal(t, stopped, "Maintain")
+	}
+}
+
+// T20 and T13 at startup: what doctor may be using and what has unexpected labels stays.
+func TestStartup_FollowsTheRulesOfTheSweep(t *testing.T) {
+	driver, rows, restart := startupFixture(t, 2)
 	s := restart()
-	var log bytes.Buffer
-	s.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))
-	driver.prune = func(context.Context) error { return runtime.Leftovers{Err: errors.New("volume sbx-x-ws in use")} }
+	interrupt(t, s, rows[0])
+	leak(t, driver.faultDriver, leakA)
+	running := errors.New("doctor is running")
+	s.WithDoctorCheck(func() error { return running })
 	if err := reconcile(t, s); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(log.String(), "volume sbx-x-ws in use") {
-		t.Fatalf("not logged: %s", log.String())
+	if !exists(t, driver, leakA) || exists(t, driver, rows[0].ID) || !exists(t, driver, rows[1].ID) {
+		t.Fatal("want the unowned instance to stay, the interrupted one gone and the running one kept")
 	}
-	driver.prune = func(context.Context) error { return errors.New("broken") }
-	if err := reconcile(t, s); err == nil {
-		t.Fatal("other cleanup errors must stop startup")
+	running = nil
+	driver.managed.Undetermined = []string{leakA}
+	s = restart()
+	if err := reconcile(t, s); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(t, driver, leakA) || len(s.unrecordedDestroys()) != 0 {
+		t.Fatal("removed although its labels are unexpected")
+	}
+	driver.managed.Undetermined = nil
+	if err := reconcile(t, restart()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(t, driver, leakA) || !exists(t, driver, rows[1].ID) {
+		t.Fatal("the leftover is still there")
+	}
+}
+
+// With more resources than one list returns, one with unexpected labels could be missing from it.
+func TestStartup_IncompleteListRemovesNothing(t *testing.T) {
+	driver, _, restart := startupFixture(t, 0)
+	leak(t, driver.faultDriver, leakA)
+	for _, truncated := range []bool{false, true} {
+		driver.managed.Truncated = truncated
+		if removable := restart().removableAtStartup(t.Context()); removable(leakA) == truncated {
+			t.Fatal("truncated", truncated)
+		}
 	}
 }
 

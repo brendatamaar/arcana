@@ -108,3 +108,35 @@ func TestDoctor_SharedAndNeverCreated(t *testing.T) {
 		}
 	}
 }
+
+// The sweep asks this before it removes anything.
+func TestServe_DoctorIdle(t *testing.T) {
+	dir := t.TempDir()
+	serve, err := AcquireServe(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = serve.DoctorIdle(); err != nil {
+		t.Fatal(err)
+	}
+	// The question leaves no lock behind, so doctor gets it at once.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	release, err := Doctor(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = serve.DoctorIdle(); err == nil || !strings.Contains(err.Error(), "doctor is running") {
+		t.Fatal(err)
+	}
+	release()
+	if err = serve.DoctorIdle(); err != nil {
+		t.Fatal(err)
+	}
+	if err = serve.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = serve.DoctorIdle(); err == nil {
+		t.Fatal("an unusable lock counts as idle")
+	}
+}

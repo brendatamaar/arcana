@@ -87,10 +87,71 @@ type faultDriver struct {
 	onExecPre    func(ctx context.Context, id string, req runtime.ExecRequest)
 	execCalls    int
 	destroyCalls map[string]int
+
+	// created runs inside Create when the instance exists and before anyone knows about it.
+	created func(id string)
+	// For the sweep: what ListManaged adds or returns, and hooks before and after the list and before
+	// each ownership check.
+	managed     runtime.Managed
+	listErr     error
+	lists       int
+	beforeList  func()
+	afterList   func()
+	listHang    chan struct{} // if set, ListManaged signals it and waits for its context
+	beforeAllow func(sandboxID string)
 }
 
-// BoundedCreate opts in like the Docker driver.
-func (*faultDriver) BoundedCreate() {}
+// ListManaged and Reclaim opt in to the create deadline and the sweep, like the Docker driver.
+func (d *faultDriver) ListManaged(ctx context.Context) (runtime.Managed, error) {
+	d.mu.Lock()
+	result, err, before, after := d.managed, d.listErr, d.beforeList, d.afterList
+	hang := d.listHang
+	d.lists++
+	d.mu.Unlock()
+	if hang != nil {
+		hang <- struct{}{}
+		<-ctx.Done()
+		return runtime.Managed{}, ctx.Err()
+	}
+	if before != nil {
+		before()
+	}
+	found, listErr := d.List(ctx)
+	if err = errors.Join(err, listErr); err != nil {
+		return runtime.Managed{}, err
+	}
+	for _, instance := range found {
+		if !slices.Contains(result.Undetermined, instance.SandboxID) {
+			result.SandboxIDs = append(result.SandboxIDs, instance.SandboxID)
+		}
+	}
+	if after != nil {
+		after()
+	}
+	return result, nil
+}
+
+func (d *faultDriver) Reclaim(ctx context.Context, sandboxID string, allow func(context.Context) error) ([]string, error) {
+	d.mu.Lock()
+	before := d.beforeAllow
+	d.mu.Unlock()
+	if before != nil {
+		before(sandboxID)
+	}
+	if err := allow(ctx); err != nil {
+		return nil, err
+	}
+	if err := d.Destroy(ctx, "fake-"+sandboxID); err != nil {
+		return nil, err
+	}
+	return []string{"container"}, nil
+}
+
+func (d *faultDriver) listCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.lists
+}
 
 func newFaultDriver() *faultDriver {
 	return &faultDriver{
@@ -177,7 +238,14 @@ func (d *faultDriver) Create(ctx context.Context, spec runtime.Spec) (runtime.In
 		<-gate
 		return d.Driver.Create(context.WithoutCancel(ctx), spec)
 	default:
-		return d.Driver.Create(ctx, spec)
+		instance, err := d.Driver.Create(ctx, spec)
+		d.mu.Lock()
+		made := d.created
+		d.mu.Unlock()
+		if err == nil && made != nil {
+			made(spec.SandboxID)
+		}
+		return instance, err
 	}
 }
 

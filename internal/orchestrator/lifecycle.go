@@ -77,6 +77,7 @@ type Service struct {
 	activeExecs map[string]int
 	snaps       snapshotState
 	destroys    destroyRegistry
+	sweep       sweepState
 	events      *events.Bus
 	tails       *events.Tails
 	startup     startupLimits
@@ -99,7 +100,7 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), sweep: newSweepState(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
 }
 
 // WithLogger sets where startup reports what it could not finish. Call it before Reconcile.
@@ -222,7 +223,7 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 // bounded reports whether the driver opts in to the create deadline and to settling failed database
 // writes. Other drivers keep the behaviour they had before.
 func (s *Service) bounded() bool {
-	_, ok := s.driver.(runtime.BoundedCreator)
+	_, ok := s.driver.(runtime.Sweeper)
 	return ok
 }
 

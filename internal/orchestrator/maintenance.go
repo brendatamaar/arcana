@@ -149,7 +149,7 @@ func (s *Service) Watch(ctx context.Context) error {
 	})
 }
 
-// Maintain owns independent reaper and watchdog loops and joins both on cancellation.
+// Maintain owns the independent maintenance loops and joins them on cancellation.
 func (s *Service) Maintain(ctx context.Context, logger *slog.Logger) {
 	networkDone := make(chan struct{})
 	go func() {
@@ -165,7 +165,10 @@ func (s *Service) Maintain(ctx context.Context, logger *slog.Logger) {
 		defer close(watchDone)
 		s.maintenanceLoop(ctx, time.Duration(s.cfg.Workspace.CheckIntervalSeconds)*time.Second, s.Watch, logger, "workspace watchdog failed")
 	}()
+	sweepDone := make(chan struct{})
+	go func() { defer close(sweepDone); s.maintainSweep(ctx, logger) }()
 	s.maintenanceLoop(ctx, time.Second, s.reapPass, logger, "reaper failed")
+	<-sweepDone
 	<-watchDone
 	<-poolDone
 	<-networkDone

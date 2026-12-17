@@ -38,6 +38,9 @@ type destroyAttempt struct {
 	// its cancellation keeps its slot until it returns.
 	late   chan struct{}
 	isLate bool
+	// sweep marks the removal of a sandbox without an owner. It has its own limits and its own part in
+	// Healthy, so leaks cannot hold up the destroys of expired sandboxes.
+	sweep bool
 }
 
 // destroyRegistry allows one attempt per sandbox. There is no queue: an attempt either starts or is
@@ -70,37 +73,83 @@ func (s *Service) startDestroyLocked(ctx context.Context, now time.Time, sandbox
 	if current := r.attempts[sandboxID]; current != nil {
 		return current
 	}
-	owned, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	attempt := &destroyAttempt{started: now, cancel: cancel, done: make(chan struct{}), late: make(chan struct{})}
-	// Active sandboxes and pool members already fit in this limit; it only bites if it was lowered.
-	if len(r.attempts) >= s.cfg.Limits.MaxSandboxes {
-		cancel()
-		attempt.err = fmt.Errorf("%w: %w", ErrRuntime, errDestroyBusy)
-		close(attempt.done)
-		return attempt
+	running := 0
+	for _, attempt := range r.attempts {
+		if !attempt.sweep {
+			running++
+		}
 	}
+	// Active sandboxes and pool members already fit in this limit; it only bites if it was lowered.
+	if running >= s.cfg.Limits.MaxSandboxes {
+		return endedAttempt(fmt.Errorf("%w: %w", ErrRuntime, errDestroyBusy))
+	}
+	return s.runAttempt(ctx, sandboxID, &destroyAttempt{started: now}, func(ctx context.Context) (err, cause error) {
+		if cause = s.driver.Destroy(ctx, instance); cause != nil {
+			return fmt.Errorf("%w: destroying instance", ErrRuntime), cause
+		}
+		if finish != nil {
+			err = finish(ctx)
+		}
+		return err, err
+	})
+}
+
+// startReclaim removes a sandbox without an owner. The owner is checked again before each delete. It
+// joins an attempt in flight and, like startDestroy, never blocks.
+func (s *Service) startReclaim(ctx context.Context, driver runtime.Sweeper, sandboxID string) *destroyAttempt {
+	now := s.clock.Now()
+	r := &s.destroys
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current := r.attempts[sandboxID]; current != nil {
+		return current
+	}
+	stuck := 0
+	for _, attempt := range r.attempts {
+		if attempt.sweep && attempt.isLate {
+			stuck++
+		}
+	}
+	if stuck >= maxStuckReclaims {
+		return endedAttempt(errReclaimStuck)
+	}
+	return s.runAttempt(ctx, sandboxID, &destroyAttempt{started: now, sweep: true}, func(ctx context.Context) (err, cause error) {
+		removed, err := driver.Reclaim(ctx, sandboxID, func(ctx context.Context) error { return s.confirmUnowned(ctx, sandboxID) })
+		for _, kind := range removed {
+			s.audit.Record("reconcile.orphan", "", sandboxID, map[string]any{"kind": kind})
+		}
+		return err, err
+	})
+}
+
+func endedAttempt(err error) *destroyAttempt {
+	attempt := &destroyAttempt{done: make(chan struct{}), err: err}
+	close(attempt.done)
+	return attempt
+}
+
+// runAttempt registers an attempt and runs it. work returns the error for the waiters and its cause
+// for the log. The caller holds destroys.mu.
+func (s *Service) runAttempt(ctx context.Context, sandboxID string, attempt *destroyAttempt, work func(context.Context) (err, cause error)) *destroyAttempt {
+	r := &s.destroys
+	owned, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	attempt.cancel, attempt.done, attempt.late = cancel, make(chan struct{}), make(chan struct{})
 	r.attempts[sandboxID] = attempt
 	go func() {
 		defer cancel()
-		cause := s.driver.Destroy(owned, instance)
-		err := cause
-		if err != nil {
-			err = fmt.Errorf("%w: destroying instance", ErrRuntime)
-		} else if finish != nil {
-			err = finish(owned)
-			cause = err
-		}
+		err, cause := work(owned)
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.attempts, sandboxID)
-		if err != nil {
+		switch {
+		case err == nil:
+			delete(r.failing, sandboxID)
+			delete(r.unrecorded, sandboxID)
+		case !attempt.sweep:
 			if attempt.isLate {
 				cause = errDestroyTimeout // clearer than the cancellation it led to
 			}
 			r.failing[sandboxID] = cause
-		} else {
-			delete(r.failing, sandboxID)
-			delete(r.unrecorded, sandboxID)
 		}
 		attempt.err = err
 		close(attempt.done)
@@ -179,9 +228,7 @@ func (s *Service) retryInstanceDestroy(ctx context.Context, sandboxID, instance 
 	s.destroys.mu.Lock()
 	defer s.destroys.mu.Unlock()
 	if _, pending := s.destroys.unrecorded[sandboxID]; !pending {
-		ended := &destroyAttempt{done: make(chan struct{})}
-		close(ended.done)
-		return ended
+		return endedAttempt(nil)
 	}
 	return s.startDestroyLocked(ctx, now, sandboxID, instance, nil)
 }
@@ -206,17 +253,19 @@ func (s *Service) giveUpDestroys(late func(*destroyAttempt) bool) {
 	for id, attempt := range r.attempts {
 		if !attempt.isLate && late(attempt) {
 			attempt.isLate = true
-			r.failing[id] = errDestroyTimeout
+			if !attempt.sweep {
+				r.failing[id] = errDestroyTimeout
+			}
 			close(attempt.late)
 			attempt.cancel()
 		}
 	}
 }
 
-// Healthy is false while the last destroy of any sandbox failed or is past its timeout, or while a
-// create does not stop after its deadline. It says nothing about liveness: restarting Arcana does not repair the runtime.
+// Healthy is false while the last destroy of any sandbox failed or is past its timeout, while a create
+// does not stop after its deadline, or when leftovers could not be removed for minutes. It says nothing about liveness: restarting Arcana does not repair the runtime.
 func (s *Service) Healthy() bool {
-	if s.createFailure() != nil {
+	if s.createFailure() != nil || s.sweepFailure() != nil {
 		return false
 	}
 	now := s.clock.Now()
@@ -227,7 +276,7 @@ func (s *Service) Healthy() bool {
 		return false
 	}
 	for _, attempt := range r.attempts {
-		if now.Sub(attempt.started) >= destroyTimeout {
+		if !attempt.sweep && now.Sub(attempt.started) >= destroyTimeout {
 			return false
 		}
 	}

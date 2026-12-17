@@ -41,4 +41,4 @@ queue to SQLite storage. No headers, credentials, URLs or bodies are
 recorded. A restart recreates proxies, interrupting existing connections while
 preserving healthy sandboxes. Stable internal proxy IP/MAC addresses keep
 sandbox neighbour caches valid. Orphaned proxies and networks are removed
-before API admission.
+before API admission and, with Docker, every minute while the server runs.

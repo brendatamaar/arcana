@@ -225,9 +225,11 @@ func (s *startup) expect(id string, want ...string) {
 	}
 }
 
-func (s *startup) proxyID(id string) string {
+func (s *startup) proxyID(id string) string { return s.containerID("sbx-" + id + "-proxy") }
+
+func (s *startup) containerID(name string) string {
 	s.t.Helper()
-	return strings.TrimSpace(docker(s.t, s.ctx, "inspect", "--format", "{{.Id}}", "sbx-"+id+"-proxy"))
+	return strings.TrimSpace(docker(s.t, s.ctx, "inspect", "--format", "{{.Id}}", name))
 }
 
 // S1 on real Docker.
@@ -239,8 +241,9 @@ func TestStartup_HungDestroyKeepsItsResourcesAndTheOthersGo(t *testing.T) {
 	s.interrupt(rows[1].ID)
 	release := make(chan struct{})
 	defer sync.OnceFunc(func() { close(release) })()
+	hung := s.containerID("sbx-" + rows[0].ID)
 	s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
-		if r.Method == "DELETE" && path == "/containers/sbx-"+rows[0].ID {
+		if r.Method == "DELETE" && path == "/containers/"+hung {
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -273,7 +276,7 @@ func TestStartup_HungDestroyKeepsItsResourcesAndTheOthersGo(t *testing.T) {
 	}
 }
 
-// S2 on real Docker: a container appears after startup listed them, so Docker refuses the volume.
+// S2 on real Docker: a container appears after the cleanup looked for it, so Docker refuses the volume.
 func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	s := newStartup(t)
 	late, other := "sbx_aaaaaaaaaaaaaaaaaaaa", "sbx_bbbbbbbbbbbbbbbbbbbb"
@@ -282,7 +285,7 @@ func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	}
 	var once sync.Once
 	s.proxy.set(func(_ http.ResponseWriter, r *http.Request, path string) bool {
-		if r.Method == "GET" && path == "/volumes" {
+		if r.Method == "GET" && path == "/volumes/sbx-"+late+"-ws" {
 			once.Do(func() {
 				docker(t, s.ctx, append(append([]string{"create", "--network=none", "--name=sbx-" + late, "-v", "sbx-" + late + "-ws:/workspace"}, s.labels(late)...), "arcana-base:local", "true")...)
 			})
@@ -295,9 +298,8 @@ func TestStartup_LateContainerDoesNotStopStartup(t *testing.T) {
 	}
 	s.expect(late, "", "-ws")
 	s.expect(other)
-	// The next start finds the container and removes both.
-	service, _ = s.serve("arcana:local")
-	if err := s.reconcile(service); err != nil {
+	// The running sweep finds the container and removes both.
+	if err := service.Sweep(s.ctx); err != nil {
 		t.Fatal(err)
 	}
 	s.expect(late)
@@ -346,14 +348,15 @@ func TestNetwork_ContainerThatIsNotRunningKeepsIt(t *testing.T) {
 func TestNetwork_FailedCreateRemovesItsOwn(t *testing.T) {
 	s := newStartup(t)
 	service, _ := s.serve("arcana:local")
-	sandbox := ""
+	sandbox, proxy := "", ""
 	s.proxy.set(func(w http.ResponseWriter, r *http.Request, path string) bool {
 		if name := r.URL.Query().Get("name"); path == "/containers/create" && !strings.HasSuffix(name, "-proxy") {
 			sandbox = strings.TrimPrefix(name, "sbx-")
+			proxy = s.proxyID(sandbox)
 			return false
 		}
 		// From here on only the sandbox container is started or removed, until its proxy goes.
-		if sandbox == "" || strings.HasSuffix(path, "-proxy") || r.Method != "DELETE" && !strings.HasSuffix(path, "/start") || !strings.HasPrefix(path, "/containers/") {
+		if sandbox == "" || path == "/containers/"+proxy || strings.HasSuffix(path, "-proxy") || r.Method != "DELETE" && !strings.HasSuffix(path, "/start") || !strings.HasPrefix(path, "/containers/") {
 			return false
 		}
 		http.Error(w, `{"message":"injected"}`, 500)

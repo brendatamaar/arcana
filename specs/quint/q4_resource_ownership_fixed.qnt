@@ -1,468 +1,469 @@
-// Q4 (smallest fix): Resource ownership with 2m create deadline, atomic pool handover
-// tracking, and split running orphan sweep (list -> checkOwner -> delete) (INV-4).
+// Q4 (as built): who owns a sandbox ID, the create deadline and the running sweep (INV-4).
+// Go: internal/orchestrator/{claims,deadline,pool,destroy,sweep}.go and internal/runtime/docker/remove.go.
 //
-// Smallest design change:
-// 1. Track every active create & pool handover in activeCreates from BEFORE acquirePool /
-//    driver.Create until the create goroutine has actually stopped.
-// 2. Enforce CREATE_DEADLINE (2m = 2 ticks) over the entire create (including createGate wait):
-//    when exceeded, cancel create; once stopped, fail row with create_timeout and release ownership.
-//    If create cannot be stopped, keep ownership and report healthy=false.
-// 3. Periodic running sweep split into 3 interleavable steps:
-//    - sweepList: snapshots sandboxes with existing Docker resources.
-//    - sweepCheckOwner: checks DB (running/destroying/creating) + activeCreates + inPool.
-//    - sweepDelete: removes resources for sandboxes confirmed unowned.
+// What the model keeps from the code, each as its own step, so that everything can happen in between:
+// - Ownership moves claim -> database, pool -> claim, claim -> pool, pool -> destroy, claim -> destroy.
+//   Writing the row and releasing the claim are two steps.
+// - At the deadline the row fails, and the claim stays until the driver has returned.
+// - The sweep lists, reads memory, reads the database, and reads both again before every single delete.
+//   It deletes one resource at a time: container, proxy, network, volume.
+// - A container can appear after its create has ended (dockerLateAppear).
+// - Evictions, destroys of rows, a failed delete and a crash of the server.
 //
-// Resources per sandbox are encoded as resCount (0=none, 1=volume, 2=+network, 3=+proxy, 4=+container)
-// matching Docker driver's sequential creation order (docker.go:284-337), avoiding nested sets-in-maps
-// for Apalache/Z3 tractability.
+// Resources are a count: 0 none, 1 volume, 2 +network, 3 +proxy, 4 +container, which is the order in
+// which they are created. Deletes go the other way.
 //
-// Time scaling (exact PRD ratio 120s : 300s = 2 : 5):
-// - 1 tick = 60s; CREATE_DEADLINE = 2 ticks; ORPHAN_DEADLINE = 5 ticks.
+// Time: 1 tick = 60 s, CREATE_DEADLINE = 2, ORPHAN_DEADLINE = 5. Time passes freely except for two
+// assumptions, each with its own switch:
+// - CLEAN_PASS_PER_TICK: between two ticks one pass started and removed everything it found.
+// - TIMERS_FIRE: a create does not stay past its deadline without being given up.
+// With a switch off, the matching deadline property must fail. Go tests show that passes really run.
 //
-// Clock assumption (no fairness required):
-// - tick is blocked when a create hit CREATE_DEADLINE and is not yet cancelled/stopped (for
-//   cancellable creates), or when a sweep step is due for an unowned resource.
+// The M_ constants are mutations. All are false here. With any one of them true, the named property must
+// fail, except for M_NO_CONFIRM: the second check only protects against a bug in the ownership rules.
 module q4_resource_ownership_fixed {
+  pure val CLEAN_PASS_PER_TICK = true
+  pure val TIMERS_FIRE = true
+
+  pure val M_DATABASE_FIRST = false      // inv4_sweep_never_deletes_owned
+  pure val M_OWNERS_BEFORE_LIST = false  // inv4_sweep_never_deletes_owned
+  pure val M_RELEASE_BEFORE_ROW = false  // unowned_is_permanent
+  pure val M_POP_WITHOUT_CLAIM = false   // unowned_is_permanent
+  pure val M_RELEASE_AT_DEADLINE = false // inv4_sweep_never_deletes_owned or unowned_is_permanent
+  pure val M_EVICTED_TO_POOL = false     // pool_members_exist
+  pure val M_SWEEP_ONCE = false          // inv4_no_unowned_past_deadline
+  pure val M_NO_CONFIRM = false          // nothing
+
   pure val S = Set("s1", "p1")
   pure val CREATE_DEADLINE = 2
   pure val ORPHAN_DEADLINE = 5
-  pure val MAX_CLOCK = 9
+  pure val MAX_CLOCK = 8
 
-  type ActionParams = { sbx: str, resCount: int, arg: str }
+  type State = {
+    clock: int,
+    // "none" | "creating" | "running" | "destroying" | "ended"
+    row: str -> str,
+    // "none" | "waiting" | "driver" | "abandoned" | "created" | "failed" | "handover" | "over"
+    stage: str -> str,
+    fill: Set[str],
+    startedAt: str -> int,
+    deaf: Set[str], // their driver call ignores its cancellation
+    claims: Set[str],
+    pool: Set[str],
+    destroys: Set[str], // running or pending destroys of V2
+    res: str -> int,
+    late: Set[str], // Docker may still finish a container for them
+    unownedSince: str -> int,
+    healthy: bool,
+    // "idle" | "listed" | "memory" | "ready"
+    sweep: str,
+    found: Set[str],
+    target: str, // the sandbox of the next delete, or ""
+    confirm: str, // "first" | "second" | "delete"
+    cleanPass: bool, // a pass that started after the last tick has removed all it found
+    failedPass: bool,
+    passes: int,
+  }
 
-  var clock: int
-  var dbPhase: str -> str
-  // createStage: "none" | "reserved" | "creating_res" | "cancelling" | "stopped"
-  var createStage: str -> str
-  var createStartedAt: str -> int
-  var createUncancellable: str -> bool
-  var activeCreates: Set[str]
-  var inPool: Set[str]
-  // 0=none, 1=volume, 2=+network, 3=+proxy, 4=+container
-  var resCount: str -> int
-  var ownerEndedAt: str -> int
-  var sweepStage: str
-  var sweepListed: Set[str]
-  var sweepToDelete: Set[str]
-  var sweepDeletedOwned: Set[str]
-  var healthy: bool
+  var st: State
+  // Ghosts: what the sweep deleted although it had an owner, what had no owner while it had resources,
+  // and whether such a sandbox ever got an owner again.
+  var deletedOwned: Set[str]
+  var everUnowned: Set[str]
+  var regained: bool
   var lastAction: str
-  var lastParams: ActionParams
 
-  pure def isOwned(
-    s: str,
-    phase: str -> str,
-    active: Set[str],
-    pool: Set[str]
-  ): bool =
-    phase.get(s) == "running" or
-    phase.get(s) == "destroying" or
-    phase.get(s) == "creating" or
-    active.contains(s) or
-    pool.contains(s)
+  pure def inMemory(x: State, s: str): bool =
+    x.claims.contains(s) or x.pool.contains(s) or x.destroys.contains(s)
+
+  pure def inDatabase(x: State, s: str): bool =
+    Set("creating", "running", "destroying").contains(x.row.get(s))
+
+  pure def owned(x: State, s: str): bool = inMemory(x, s) or inDatabase(x, s)
+
+  // Every action ends here, so the ghosts see every state.
+  action advance(after: State, name: str): bool = all {
+    st' = { ...after, unownedSince: S.mapBy(s =>
+      if (after.res.get(s) == 0 or owned(after, s)) -1
+      else if (st.unownedSince.get(s) == -1) after.clock
+      else st.unownedSince.get(s)) },
+    everUnowned' = everUnowned.union(S.filter(s => after.res.get(s) > 0 and not(owned(after, s)))),
+    regained' = (regained or everUnowned.exists(s => owned(after, s))),
+    lastAction' = name,
+  }
 
   action init = all {
-    nondet uncanc = Set(false, true).oneOf()
-    all {
-      clock' = 0,
-      dbPhase' = Map("s1" -> "none", "p1" -> "none"),
-      createStage' = Map("s1" -> "none", "p1" -> "none"),
-      createStartedAt' = Map("s1" -> -1, "p1" -> -1),
-      createUncancellable' = Map("s1" -> uncanc, "p1" -> false),
-      activeCreates' = Set(),
-      inPool' = Set("p1"),
-      resCount' = Map("s1" -> 0, "p1" -> 4),
-      ownerEndedAt' = Map("s1" -> -1, "p1" -> -1),
-      sweepStage' = "idle",
-      sweepListed' = Set(),
-      sweepToDelete' = Set(),
-      sweepDeletedOwned' = Set(),
-      healthy' = true,
-      lastAction' = "init",
-      lastParams' = { sbx: "", resCount: 0, arg: "" },
-    }
+    nondet deaf = Set(Set(), Set("s1")).oneOf()
+    st' = {
+      clock: 0,
+      row: Map("s1" -> "none", "p1" -> "none"),
+      stage: Map("s1" -> "none", "p1" -> "over"),
+      fill: Set(),
+      startedAt: Map("s1" -> 0, "p1" -> 0),
+      deaf: deaf,
+      claims: Set(),
+      pool: Set("p1"),
+      destroys: Set(),
+      res: Map("s1" -> 0, "p1" -> 4),
+      late: Set(),
+      unownedSince: Map("s1" -> -1, "p1" -> -1),
+      healthy: true,
+      sweep: "idle",
+      found: Set(),
+      target: "",
+      confirm: "first",
+      cleanPass: false,
+      failedPass: false,
+      passes: 0,
+    },
+    deletedOwned' = Set(),
+    everUnowned' = Set(),
+    regained' = false,
+    lastAction' = "init",
   }
 
-  action createStart(s: str): bool = all {
-    dbPhase.get(s) == "none",
-    createStage.get(s) == "none",
-    resCount.get(s) == 0,
-    not(inPool.contains(s)),
-    not(activeCreates.contains(s)),
-    dbPhase' = dbPhase.set(s, "creating"),
-    createStage' = createStage.set(s, "reserved"),
-    createStartedAt' = createStartedAt.set(s, clock),
-    activeCreates' = activeCreates.union(Set(s)),
-    clock' = clock,
-    createUncancellable' = createUncancellable,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "createStart",
-    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "" },
+  // --- Creates, fills and handovers -------------------------------------------------------------
+
+  action createStart(s: str, fill: bool): bool = all {
+    st.stage.get(s) == "none", // an ID is used once
+    advance({ ...st,
+      claims: st.claims.union(Set(s)),
+      stage: st.stage.set(s, if (fill) "driver" else "waiting"),
+      fill: if (fill) st.fill.union(Set(s)) else st.fill,
+      startedAt: st.startedAt.set(s, st.clock) }, "createStart"),
   }
 
-  action createNextDockerResource(s: str): bool = {
-    val nextN = resCount.get(s) + 1
-    all {
-      createStage.get(s) == "reserved" or createStage.get(s) == "creating_res",
-      resCount.get(s) < 4,
-      createStage' = createStage.set(s, "creating_res"),
-      resCount' = resCount.set(s, nextN),
-      clock' = clock,
-      dbPhase' = dbPhase,
-      createStartedAt' = createStartedAt,
-      createUncancellable' = createUncancellable,
-      activeCreates' = activeCreates,
-      inPool' = inPool,
-      ownerEndedAt' = ownerEndedAt,
-      sweepStage' = sweepStage,
-      sweepListed' = sweepListed,
-      sweepToDelete' = sweepToDelete,
-      sweepDeletedOwned' = sweepDeletedOwned,
-      healthy' = healthy,
-      lastAction' = "createNextDockerResource",
-      lastParams' = { sbx: s, resCount: nextN, arg: "" },
-    }
+  // reserve: the creating row. A handover goes straight on to running.
+  action reserve(s: str): bool = all {
+    st.stage.get(s) == "waiting" or st.stage.get(s) == "handover",
+    st.row.get(s) == "none",
+    advance({ ...st,
+      row: st.row.set(s, "creating"),
+      stage: st.stage.set(s, if (st.stage.get(s) == "handover") "created" else "driver") }, "reserve"),
   }
 
-  // Cold create succeeds: transitions DB to running and releases activeCreates.
-  action createFinishRunning(s: str): bool = all {
-    createStage.get(s) == "creating_res",
-    resCount.get(s) == 4,
-    dbPhase.get(s) == "creating",
-    dbPhase' = dbPhase.set(s, "running"),
-    createStage' = createStage.set(s, "stopped"),
-    activeCreates' = activeCreates.exclude(Set(s)),
-    clock' = clock,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "createFinishRunning",
-    lastParams' = { sbx: s, resCount: 4, arg: "" },
+  action dockerCreatesNext(s: str): bool = all {
+    st.stage.get(s) == "driver" or st.stage.get(s) == "abandoned",
+    st.res.get(s) < 4,
+    advance({ ...st, res: st.res.set(s, st.res.get(s) + 1) }, "dockerCreatesNext"),
   }
 
-  // Pool fill in progress: resources are created BEFORE pool membership, tracked in activeCreates.
-  action poolFillStart(s: str): bool = all {
-    dbPhase.get(s) == "none",
-    createStage.get(s) == "none",
-    resCount.get(s) == 0,
-    not(inPool.contains(s)),
-    not(activeCreates.contains(s)),
-    createStage' = createStage.set(s, "reserved"),
-    createStartedAt' = createStartedAt.set(s, clock),
-    activeCreates' = activeCreates.union(Set(s)),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createUncancellable' = createUncancellable,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "poolFillStart",
-    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "" },
+  action driverReturns(s: str, ok: bool, late: bool): bool = all {
+    st.stage.get(s) == "driver",
+    ok implies (st.res.get(s) == 4 and not(late)),
+    advance({ ...st,
+      stage: st.stage.set(s, if (ok) "created" else "failed"),
+      late: if (late) st.late.union(Set(s)) else st.late }, "driverReturns"),
   }
 
-  action poolFillCommit(s: str): bool = all {
-    dbPhase.get(s) == "none",
-    createStage.get(s) == "creating_res",
-    resCount.get(s) == 4,
-    activeCreates.contains(s),
-    inPool' = inPool.union(Set(s)),
-    activeCreates' = activeCreates.exclude(Set(s)),
-    createStage' = createStage.set(s, "stopped"),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "poolFillCommit",
-    lastParams' = { sbx: s, resCount: 4, arg: "" },
+  // A create that succeeded: the row first, then the claim.
+  action recordRunning(s: str): bool = all {
+    st.stage.get(s) == "created",
+    st.row.get(s) == "creating",
+    st.claims.contains(s) or M_RELEASE_BEFORE_ROW or M_POP_WITHOUT_CLAIM,
+    advance({ ...st, row: st.row.set(s, "running") }, "recordRunning"),
   }
 
-  // Failed sweep delete: resources stay, sweep returns to idle to retry.
-  action sweepDeleteFail: bool = all {
-    sweepStage == "checked",
-    sweepToDelete != Set(),
-    sweepStage' = "idle",
-    sweepListed' = Set(),
-    sweepToDelete' = Set(),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStage' = createStage,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "sweepDeleteFail",
-    lastParams' = { sbx: "", resCount: 0, arg: "delete_failed" },
+  action releaseAfterRunning(s: str): bool = all {
+    st.stage.get(s) == "created",
+    st.row.get(s) == "running" or st.row.get(s) == "destroying" or st.row.get(s) == "ended",
+    st.claims.contains(s),
+    advance({ ...st, claims: st.claims.exclude(Set(s)), stage: st.stage.set(s, "over") }, "releaseAfterRunning"),
   }
 
-  // Server crash during create: wipes in-memory activeCreates & inPool; resources become unowned for restart reconcile.
-  action serverCrashDuringCreate: bool = all {
-    activeCreates != Set(),
-    activeCreates' = Set(),
-    inPool' = Set(),
-    createStage' = S.mapBy(s => if (createStage.get(s) != "none") "stopped" else "none"),
-    dbPhase' = S.mapBy(s => if (dbPhase.get(s) == "creating") "failed" else dbPhase.get(s)),
-    ownerEndedAt' = S.mapBy(s => if (resCount.get(s) > 0 and dbPhase.get(s) != "running" and dbPhase.get(s) != "destroying" and ownerEndedAt.get(s) == -1) clock else ownerEndedAt.get(s)),
-    sweepStage' = "idle",
-    sweepListed' = Set(),
-    sweepToDelete' = Set(),
-    clock' = clock,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    resCount' = resCount,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "serverCrashDuringCreate",
-    lastParams' = { sbx: "", resCount: 0, arg: "crash" },
+  // A fill that succeeded: claim -> pool in one step.
+  action fillDone(s: str): bool = all {
+    st.stage.get(s) == "created",
+    st.fill.contains(s),
+    st.row.get(s) == "none",
+    advance({ ...st,
+      claims: st.claims.exclude(Set(s)),
+      pool: st.pool.union(Set(s)),
+      stage: st.stage.set(s, "over"),
+      fill: st.fill.exclude(Set(s)) }, "fillDone"),
   }
 
-  action createCancelDeadline(s: str): bool = all {
-    createStage.get(s) == "reserved" or createStage.get(s) == "creating_res",
-    clock - createStartedAt.get(s) >= CREATE_DEADLINE,
-    createStage' = createStage.set(s, "cancelling"),
-    healthy' = if (createUncancellable.get(s)) false else healthy,
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    lastAction' = "createCancelDeadline",
-    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "create_timeout" },
+  // A create that failed: the row first, then the claim.
+  action recordFailed(s: str): bool = all {
+    st.stage.get(s) == "failed",
+    st.row.get(s) == "creating",
+    advance({ ...st, row: st.row.set(s, "ended") }, "recordFailed"),
   }
 
-  action createStopAndRelease(s: str, arg: str): bool = {
-    val finalN = if (arg == "finished_while_cancelling") 4 else resCount.get(s)
-    all {
-      createStage.get(s) == "cancelling" or createStage.get(s) == "creating_res",
-      not(createStage.get(s) == "cancelling" and createUncancellable.get(s)),
-      createStage' = createStage.set(s, "stopped"),
-      dbPhase' = dbPhase.set(s, "failed"),
-      activeCreates' = activeCreates.exclude(Set(s)),
-      resCount' = resCount.set(s, finalN),
-      ownerEndedAt' = if (finalN > 0) ownerEndedAt.set(s, clock) else ownerEndedAt,
-      clock' = clock,
-      createStartedAt' = createStartedAt,
-      createUncancellable' = createUncancellable,
-      inPool' = inPool,
-      sweepStage' = sweepStage,
-      sweepListed' = sweepListed,
-      sweepToDelete' = sweepToDelete,
-      sweepDeletedOwned' = sweepDeletedOwned,
-      healthy' = healthy,
-      lastAction' = "createStopAndRelease",
-      lastParams' = { sbx: s, resCount: finalN, arg: arg },
-    }
+  action releaseAfterFailed(s: str): bool = all {
+    st.stage.get(s) == "failed",
+    st.row.get(s) == "ended" or st.row.get(s) == "none",
+    st.claims.contains(s),
+    advance({ ...st, claims: st.claims.exclude(Set(s)), stage: st.stage.set(s, "over") }, "releaseAfterFailed"),
   }
 
-  action poolHandoverStart(s: str): bool = all {
-    inPool.contains(s),
-    dbPhase.get(s) == "none",
-    inPool' = inPool.exclude(Set(s)),
-    activeCreates' = activeCreates.union(Set(s)),
-    createStage' = createStage.set(s, "reserved"),
-    createStartedAt' = createStartedAt.set(s, clock),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createUncancellable' = createUncancellable,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "poolHandoverStart",
-    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "" },
+  // At the deadline the caller leaves and the row fails. The claim stays with the driver call.
+  action deadline(s: str): bool = all {
+    st.stage.get(s) == "waiting" or st.stage.get(s) == "driver",
+    st.clock - st.startedAt.get(s) >= CREATE_DEADLINE,
+    val called = st.stage.get(s) == "driver"
+    advance({ ...st,
+      row: if (st.row.get(s) == "creating") st.row.set(s, "ended") else st.row,
+      stage: st.stage.set(s, if (called) "abandoned" else "failed"),
+      claims: if (M_RELEASE_AT_DEADLINE) st.claims.exclude(Set(s)) else st.claims,
+      healthy: st.healthy and not(called and st.deaf.contains(s)) }, "deadline"),
   }
 
-  action poolHandoverCommit(s: str): bool = all {
-    activeCreates.contains(s),
-    dbPhase.get(s) == "none",
-    dbPhase' = dbPhase.set(s, "running"),
-    activeCreates' = activeCreates.exclude(Set(s)),
-    createStage' = createStage.set(s, "stopped"),
-    clock' = clock,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "poolHandoverCommit",
-    lastParams' = { sbx: s, resCount: resCount.get(s), arg: "" },
+  // The abandoned call returns. An instance goes to a destroy in the same step as the claim ends.
+  action abandonedReturns(s: str, ok: bool, late: bool): bool = all {
+    st.stage.get(s) == "abandoned",
+    not(st.deaf.contains(s)),
+    ok implies (st.res.get(s) == 4 and not(late)),
+    advance({ ...st,
+      stage: st.stage.set(s, "over"),
+      claims: st.claims.exclude(Set(s)),
+      destroys: if (ok) st.destroys.union(Set(s)) else st.destroys,
+      late: if (late) st.late.union(Set(s)) else st.late }, "abandonedReturns"),
   }
+
+  // Docker finishes a create that ended long ago: the container is back, and its volume with it.
+  action dockerLateAppear(s: str): bool = all {
+    st.late.contains(s),
+    st.stage.get(s) == "over",
+    advance({ ...st, res: st.res.set(s, 4), late: st.late.exclude(Set(s)) }, "dockerLateAppear"),
+  }
+
+  // Pool -> claim in one step.
+  action handoverStart(s: str): bool = all {
+    st.pool.contains(s),
+    advance({ ...st,
+      pool: st.pool.exclude(Set(s)),
+      claims: if (M_POP_WITHOUT_CLAIM) st.claims else st.claims.union(Set(s)),
+      stage: st.stage.set(s, "handover"),
+      startedAt: st.startedAt.set(s, st.clock) }, "handoverStart"),
+  }
+
+  // A handover that is refused: claim -> destroy in one step.
+  action handoverRefused(s: str): bool = all {
+    st.stage.get(s) == "handover",
+    st.row.get(s) == "none",
+    st.claims.contains(s),
+    advance({ ...st,
+      claims: st.claims.exclude(Set(s)),
+      destroys: st.destroys.union(Set(s)),
+      stage: st.stage.set(s, "over") }, "handoverRefused"),
+  }
+
+  action mutantReleaseBeforeRow(s: str): bool = all {
+    M_RELEASE_BEFORE_ROW,
+    st.stage.get(s) == "handover",
+    advance({ ...st, claims: st.claims.exclude(Set(s)) }, "mutantReleaseBeforeRow"),
+  }
+
+  // --- Destroys (V2) ----------------------------------------------------------------------------
+
+  // Pool -> destroy in one step.
+  action evict(s: str): bool = all {
+    st.pool.contains(s),
+    advance({ ...st, pool: st.pool.exclude(Set(s)), destroys: st.destroys.union(Set(s)) }, "evict"),
+  }
+
+  action requestDestroy(s: str): bool = all {
+    st.row.get(s) == "running",
+    advance({ ...st, row: st.row.set(s, "destroying"), destroys: st.destroys.union(Set(s)) }, "requestDestroy"),
+  }
+
+  action destroyDeletes(s: str): bool = all {
+    st.destroys.contains(s),
+    st.res.get(s) > 0,
+    advance({ ...st, res: st.res.set(s, st.res.get(s) - 1) }, "destroyDeletes"),
+  }
+
+  action destroyRecords(s: str): bool = all {
+    st.destroys.contains(s),
+    st.res.get(s) == 0,
+    advance({ ...st,
+      row: if (st.row.get(s) == "destroying") st.row.set(s, "ended") else st.row,
+      destroys: st.destroys.exclude(Set(s)) }, "destroyRecords"),
+  }
+
+  action mutantEvictedToPool(s: str): bool = all {
+    M_EVICTED_TO_POOL,
+    st.destroys.contains(s),
+    st.row.get(s) == "none",
+    advance({ ...st, pool: st.pool.union(Set(s)) }, "mutantEvictedToPool"),
+  }
+
+  // A crash loses everything in memory. Reconcile ends creating rows and resumes destroying ones.
+  action crash: bool = all {
+    st.clock > 0,
+    st.claims.union(st.pool).union(st.destroys) != Set(),
+    advance({ ...st,
+      claims: Set(),
+      pool: Set(),
+      fill: Set(),
+      destroys: S.filter(s => st.row.get(s) == "destroying"),
+      row: S.mapBy(s => if (st.row.get(s) == "creating") "ended" else st.row.get(s)),
+      late: st.late.union(S.filter(s => st.stage.get(s) == "driver" or st.stage.get(s) == "abandoned")),
+      stage: S.mapBy(s => if (st.stage.get(s) == "none") "none" else "over"),
+      healthy: true,
+      sweep: "idle", found: Set(), target: "", confirm: "first", cleanPass: false }, "crash"),
+  }
+
+  // --- The sweep --------------------------------------------------------------------------------
+
+  pure def unownedBy(x: State, ids: Set[str], database: bool): Set[str] =
+    ids.filter(s => not(if (database) inDatabase(x, s) else inMemory(x, s)))
 
   action sweepList: bool = all {
-    sweepStage == "idle",
-    sweepStage' = "listed",
-    sweepListed' = S.filter(s => resCount.get(s) > 0),
-    sweepToDelete' = Set(),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStage' = createStage,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "sweepList",
-    lastParams' = { sbx: "", resCount: 0, arg: "" },
+    st.sweep == "idle",
+    not(M_SWEEP_ONCE and st.passes > 0),
+    val listed = S.filter(s => st.res.get(s) > 0)
+    advance({ ...st,
+      sweep: "listed",
+      // The mutant keeps the owners of this moment and lists only after that.
+      found: if (M_OWNERS_BEFORE_LIST) S.filter(s => not(owned(st, s))) else listed,
+      failedPass: false }, "sweepList"),
   }
 
-  action sweepCheckOwner: bool = all {
-    sweepStage == "listed",
-    sweepStage' = "checked",
-    sweepToDelete' = sweepListed.filter(s => not(isOwned(s, dbPhase, activeCreates, inPool))),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStage' = createStage,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepListed' = sweepListed,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "sweepCheckOwner",
-    lastParams' = { sbx: "", resCount: 0, arg: "" },
+  action sweepReadsFirst: bool = all {
+    st.sweep == "listed",
+    advance({ ...st,
+      sweep: "memory",
+      found: if (M_OWNERS_BEFORE_LIST) st.found.filter(s => st.res.get(s) > 0)
+        else unownedBy(st, st.found, M_DATABASE_FIRST) }, "sweepReadsFirst"),
   }
 
-  action sweepDelete: bool = all {
-    sweepStage == "checked",
-    sweepStage' = "idle",
-    sweepDeletedOwned' = sweepDeletedOwned.union(sweepToDelete.filter(s => isOwned(s, dbPhase, activeCreates, inPool))),
-    resCount' = S.mapBy(s => if (sweepToDelete.contains(s)) 0 else resCount.get(s)),
-    ownerEndedAt' = S.mapBy(s => if (sweepToDelete.contains(s)) -1 else ownerEndedAt.get(s)),
-    sweepListed' = Set(),
-    sweepToDelete' = Set(),
-    clock' = clock,
-    dbPhase' = dbPhase,
-    createStage' = createStage,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    healthy' = healthy,
-    lastAction' = "sweepDelete",
-    lastParams' = { sbx: "", resCount: 0, arg: "" },
+  action sweepReadsSecond: bool = all {
+    st.sweep == "memory",
+    advance({ ...st,
+      sweep: "ready",
+      found: if (M_OWNERS_BEFORE_LIST) st.found else unownedBy(st, st.found, not(M_DATABASE_FIRST)) }, "sweepReadsSecond"),
   }
 
-  pure def dueWork(
-    clk: int,
-    cStage: str -> str,
-    cStart: str -> int,
-    cUncanc: str -> bool,
-    rc: str -> int,
-    ownEnd: str -> int,
-    swStage: str
-  ): bool =
-    S.exists(s => (cStage.get(s) == "reserved" or cStage.get(s) == "creating_res") and clk - cStart.get(s) >= CREATE_DEADLINE) or
-    S.exists(s => cStage.get(s) == "cancelling" and not(cUncanc.get(s))) or
-    (swStage != "idle") or
-    S.exists(s => rc.get(s) > 0 and ownEnd.get(s) != -1 and clk - ownEnd.get(s) >= 1)
+  action sweepPicks(s: str): bool = all {
+    st.sweep == "ready",
+    st.target == "",
+    st.found.contains(s),
+    st.res.get(s) > 0,
+    advance({ ...st,
+      target: s,
+      confirm: if (M_NO_CONFIRM or M_OWNERS_BEFORE_LIST or M_DATABASE_FIRST) "delete" else "first" }, "sweepPicks"),
+  }
+
+  // The two reads immediately before a delete. An owner ends the work on this sandbox.
+  action sweepConfirms: bool = all {
+    st.sweep == "ready",
+    st.target != "",
+    st.confirm != "delete",
+    val has = if (st.confirm == "first") inMemory(st, st.target) else inDatabase(st, st.target)
+    advance(
+      if (has) { ...st, target: "", confirm: "first", found: st.found.exclude(Set(st.target)), failedPass: true }
+      else { ...st, confirm: if (st.confirm == "first") "second" else "delete" }, "sweepConfirms"),
+  }
+
+  action sweepDeletes(ok: bool): bool = all {
+    st.sweep == "ready",
+    st.target != "",
+    st.confirm == "delete",
+    deletedOwned' = if (ok and owned(st, st.target)) deletedOwned.union(Set(st.target)) else deletedOwned,
+    advance(
+      if (ok) { ...st, res: st.res.set(st.target, if (st.res.get(st.target) > 0) st.res.get(st.target) - 1 else 0), target: "", confirm: "first" }
+      else { ...st, target: "", confirm: "first", found: st.found.exclude(Set(st.target)), failedPass: true }, "sweepDeletes"),
+  }
+
+  action sweepEnds: bool = all {
+    st.sweep == "ready",
+    st.target == "",
+    st.found.forall(s => st.res.get(s) == 0),
+    advance({ ...st, sweep: "idle", found: Set(), cleanPass: not(st.failedPass), passes: if (st.passes == 0) 1 else st.passes }, "sweepEnds"),
+  }
+
+  // --- Time ------------------------------------------------------------------------------------
+
+  pure def pastDeadline(x: State, s: str): bool =
+    (x.stage.get(s) == "waiting" or x.stage.get(s) == "driver") and x.clock - x.startedAt.get(s) >= CREATE_DEADLINE
 
   action tick: bool = all {
-    clock < MAX_CLOCK,
-    not(dueWork(clock, createStage, createStartedAt, createUncancellable, resCount, ownerEndedAt, sweepStage)),
-    clock' = clock + 1,
-    dbPhase' = dbPhase,
-    createStage' = createStage,
-    createStartedAt' = createStartedAt,
-    createUncancellable' = createUncancellable,
-    activeCreates' = activeCreates,
-    inPool' = inPool,
-    resCount' = resCount,
-    ownerEndedAt' = ownerEndedAt,
-    sweepStage' = sweepStage,
-    sweepListed' = sweepListed,
-    sweepToDelete' = sweepToDelete,
-    sweepDeletedOwned' = sweepDeletedOwned,
-    healthy' = healthy,
-    lastAction' = "tick",
-    lastParams' = { sbx: "", resCount: 0, arg: "" },
+    st.clock < MAX_CLOCK,
+    not(CLEAN_PASS_PER_TICK) or (st.cleanPass and st.sweep == "idle") or (M_SWEEP_ONCE and st.passes > 0),
+    not(TIMERS_FIRE) or not(S.exists(s => pastDeadline(st, s))),
+    advance({ ...st, clock: st.clock + 1, cleanPass: false }, "tick"),
   }
 
   action step = any {
-    nondet s = S.oneOf()
-    any {
-      createStart(s),
-      createNextDockerResource(s),
-      createFinishRunning(s),
-      poolFillStart(s),
-      poolFillCommit(s),
-      createCancelDeadline(s),
-      nondet arg = Set("docker_failed", "docker_reply_lost", "finished_while_cancelling").oneOf()
-      createStopAndRelease(s, arg),
-      poolHandoverStart(s),
-      poolHandoverCommit(s),
+    all {
+      deletedOwned' = deletedOwned,
+      any {
+        nondet s = S.oneOf()
+        nondet ok = Set(false, true).oneOf()
+        nondet late = Set(false, true).oneOf()
+        any {
+          createStart(s, ok),
+          reserve(s),
+          dockerCreatesNext(s),
+          driverReturns(s, ok, late),
+          recordRunning(s),
+          releaseAfterRunning(s),
+          fillDone(s),
+          recordFailed(s),
+          releaseAfterFailed(s),
+          deadline(s),
+          abandonedReturns(s, ok, late),
+          dockerLateAppear(s),
+          handoverStart(s),
+          handoverRefused(s),
+          evict(s),
+          requestDestroy(s),
+          destroyDeletes(s),
+          destroyRecords(s),
+          mutantReleaseBeforeRow(s),
+          mutantEvictedToPool(s),
+        },
+        sweepList,
+        nondet s = (if (st.found == Set()) S else st.found).oneOf()
+        sweepPicks(s),
+        sweepReadsFirst,
+        sweepReadsSecond,
+        sweepConfirms,
+        sweepEnds,
+        crash,
+        tick,
+        advance(st, "nothing"), // a random choice that is not possible does not end the trace
+      },
     },
-    sweepList,
-    sweepCheckOwner,
-    sweepDelete,
-    sweepDeleteFail,
-    serverCrashDuringCreate,
-    tick,
+    nondet ok = Set(false, true).oneOf()
+    sweepDeletes(ok),
   }
 
-  val inv4_no_unowned_past_deadline =
-    S.forall(s =>
-      (resCount.get(s) > 0 and ownerEndedAt.get(s) != -1) implies
-        (clock - ownerEndedAt.get(s) <= ORPHAN_DEADLINE)
-    )
+  // --- Properties ------------------------------------------------------------------------------
 
-  val inv4_create_deadline =
-    S.forall(s =>
-      (createStage.get(s) != "none" and createStage.get(s) != "stopped" and createStartedAt.get(s) != -1) implies
-        (clock - createStartedAt.get(s) <= CREATE_DEADLINE or not(healthy))
-    )
+  val inv4_sweep_never_deletes_owned = deletedOwned == Set()
 
-  val inv4_sweep_never_deletes_owned = sweepDeletedOwned == Set()
+  // The rule that makes the sweep safe: what has no owner never gets one again.
+  val unowned_is_permanent = not(regained)
 
-  val witness_past_deadlines =
-    clock > CREATE_DEADLINE + ORPHAN_DEADLINE and dbPhase.get("p1") == "running" and resCount.get("s1") == 0
+  // A pool member is complete: nobody has begun to remove it.
+  val pool_members_exist = st.pool.forall(s => st.res.get(s) == 4)
+
+  // A running sandbox has all its resources.
+  val running_sandboxes_exist = S.forall(s => st.row.get(s) == "running" implies st.res.get(s) == 4)
+
+  val inv4_no_unowned_past_deadline = S.forall(s =>
+    st.unownedSince.get(s) == -1 or st.clock - st.unownedSince.get(s) <= ORPHAN_DEADLINE)
+
+  // Past the deadline no caller waits and no row is creating. A call that cannot be stopped is unhealthy.
+  val inv4_create_deadline = S.forall(s => and {
+    (st.stage.get(s) == "waiting" or st.stage.get(s) == "driver") implies st.clock - st.startedAt.get(s) <= CREATE_DEADLINE,
+    st.stage.get(s) == "abandoned" implies (st.row.get(s) != "creating" and (st.deaf.contains(s) implies not(st.healthy))),
+  })
+
+  val safety = and {
+    inv4_sweep_never_deletes_owned,
+    unowned_is_permanent,
+    pool_members_exist,
+    running_sandboxes_exist,
+    inv4_no_unowned_past_deadline,
+    inv4_create_deadline,
+  }
+
+  // Reachable, so the properties are not true only because nothing happens.
+  val witness_late_container_removed =
+    st.row.get("s1") == "ended" and st.clock >= CREATE_DEADLINE and everUnowned.contains("s1") and st.res.get("s1") == 0
+  val witness_handover_beside_sweep = st.row.get("p1") == "running" and st.sweep != "idle"
 }

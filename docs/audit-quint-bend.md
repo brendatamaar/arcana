@@ -56,7 +56,7 @@ Honest result labels used below:
 | V1 | INV-2 | Low | Fixed | PR #4 |
 | V2 | INV-3 | High | Fixed | PR #6 |
 | V3 | INV-3 | Medium | Fixed | PR #5 |
-| V4 | INV-4 | High | Open | — |
+| V4 | INV-4 | High | Fixed for Docker | PR #12 (startup), PR #13 (owners, create deadline), and the running sweep |
 | V5 | INV-7 | Low | Fixed | PR #3 |
 
 All five violations below were confirmed against the audited commit with deterministic, zero-sleep failing tests under `-tags=audit`. When a finding is fixed its tests lose the tag and run in `make check`.
@@ -105,8 +105,9 @@ All five violations below were confirmed against the audited commit with determi
   - **V4 Docker (partial create cleanup failure):** `ContainerStart` fails and the best-effort `VolumeRemove` transiently fails; the managed volume stays leaked in Docker Engine with no running sweep to reclaim it.
 - **Failing Go tests:**
   - `TestAudit_V4a_INV4_ReplyLostCreateLeaksPast5Minutes` and `TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline` in [audit_violations_test.go](../internal/orchestrator/audit_violations_test.go)
-  - `TestAudit_V4_Docker_PartialCreateCleanupFailureLeaksVolume` in [audit_v4_docker_test.go](../internal/runtime/docker/audit_v4_docker_test.go)
-- **Smallest design change:**
+  - `TestAudit_V4_Docker_PartialCreateCleanupFailureLeaksVolume` in [sweep_docker_test.go](../internal/runtime/docker/sweep_docker_test.go)
+- **Fix:** Every sandbox ID has an owner in memory from before its first resource until a database row or a destroy takes over (`claims.go`). A create ends after two minutes (`deadline.go`). A sweep runs every minute and at startup (`sweep.go`): it lists the resources, then reads the owners (memory first, then the database), and asks again immediately before each delete. An error, an unclear owner or unexpected labels mean that nothing is deleted. The sweep does not call `PruneOrphans` as proposed below, because that restarted the proxy of every running sandbox; for Docker the method is gone. containerd and Firecracker have no running sweep yet.
+- **Smallest design change (as proposed by the audit):**
   1. Wrap `driver.Create` in `Service.create` with a 2-minute deadline (`min(ctx deadline, now + 2m)`).
   2. Add a periodic background orphan sweep (e.g., every 60s) calling `PruneOrphans` with a safe ownership snapshot (see Future-Sweep Requirement below), deleting only resources whose `sandbox_id` is absent from DB, pool, active creates, and active pool handovers, and marking health degraded if sweep deletions fail repeatedly.
 
@@ -121,6 +122,8 @@ All five violations below were confirmed against the audited commit with determi
 
 ## 3. Future-Sweep Design Requirement (Not a Current Bug)
 
+**Built with the fix of V4.** A handover moves the ID from the pool to a claim in one step, and the claim ends only after the row is saved. `TestSweep_OwnerMovesBetweenTheTwoReads` and `TestSweep_WhatStartsDuringAPassIsKept` cover it. The text below describes the audited commit.
+
 - **Pool-to-DB handover window (`internal/orchestrator/lifecycle.go:140-159`):** `acquirePool` pops a warm container out of `s.pool` **before** `s.reserve` inserts the row into SQLite. Today this is harmless because `PruneOrphans` only runs at startup. Once a periodic running orphan sweep is added (to fix V4), a sweep that runs between `acquirePool` and `s.reserve` would see the container as neither in `s.pool` nor in SQLite and delete a live sandbox.
 - **Requirement:** Register the sandbox ID in an in-flight handover set (or keep it protected under the pool/create ownership set) **before** popping from `s.pool`, and release it only after `s.reserve` commits or cleans up. Similarly, register in-flight cold creates and pool fills before invoking `driver.Create`.
 
@@ -129,7 +132,7 @@ All five violations below were confirmed against the audited commit with determi
 ## 4. Model-Only Findings & Trace Replay Notes
 
 1. **Fixed worker pool with FIFO queue fails INV-3 (model finding):** In `specs/quint/q3_runtime_deadline_small.qnt`, an earlier candidate fix using a fixed worker pool + FIFO queue violated `inv3_runtime_gone_on_time` when `#hung >= W * (60/T)` (e.g., 4 hung + 1 responsive with `W=1, T=4`, or 14 hung + 1 with `W=2, T=2`). Switching to per-sandbox concurrent destroy with no shared FIFO queue resolved this.
-2. **Clock-blocking assumption in `Q4` fixed & `q4_create_deadline_small` (model finding):** Blocking `tick` while due work is pending makes `inv4_no_unowned_past_deadline` and `inv4_create_deadline` hold even when sweep/cancel actions are deleted. Both are therefore labeled **"assumed by the clock rule, not verified"**; Go injectable-clock tests provide the real evidence.
+2. **Clock-blocking assumption in `Q4` fixed & `q4_create_deadline_small` (model finding):** Blocking `tick` while due work is pending makes `inv4_no_unowned_past_deadline` and `inv4_create_deadline` hold even when sweep/cancel actions are deleted. Both are therefore labeled **"assumed by the clock rule, not verified"**; Go injectable-clock tests provide the real evidence. **Changed with the fix of V4:** `q4_resource_ownership_fixed.qnt` no longer stops time while work is due. It assumes only that one complete pass without an error ends in each minute, and that the create timer fires. With either assumption switched off its property fails, as do the mutations of the ownership rules; they are listed at the top of the model. Result: **holds within bounds** (simulation). `q4_create_deadline_small` is unchanged.
 3. **Quint ITF trace replay limitations (`internal/orchestrator/audit_quint_replay_test.go`):**
    - Replay is **not** claimed as evidence for `INV-1`, `INV-3`, or `INV-4`. The replay test only loads **7 of the 8** trace files (`q4_ordinary.itf.json` is not loaded):
      - **`Q1` (`q1_ordinary.itf.json`):** covers only an empty reconcile and one create (no destroy or crash-with-active-sandbox). Go also executes `Reconcile` as one synchronous loop (no pause between `reconcileRow` steps) and transitions DB to `running` immediately after `driver.Create` returns.
@@ -196,11 +199,13 @@ All five violations below were confirmed against the audited commit with determi
   quint run specs/quint/q3_reaper_deadline_current.qnt --invariant=inv3_record_on_time --max-samples=2000 --max-steps=25 --seed=7
   quint run specs/quint/q3_reaper_deadline_current.qnt --invariant=inv3_no_false_idle_destroy --max-samples=500 --max-steps=20 --seed=42
   quint run specs/quint/q4_resource_ownership_current.qnt --invariant=inv4_no_unowned_past_deadline --max-samples=500 --max-steps=20 --seed=42
+  quint run specs/quint/q4_resource_ownership_fixed.qnt --backend=rust --invariant=safety --max-samples=20000 --max-steps=80 --seed=42
 
   # 3. Standard check (MUST PASS: includes all conformance, property, clock, Docker fault, INV-6 route matrix, and ITF replay tests)
   TMPDIR=/tmp make check
 
-  # 4. Run failing reproduction tests for V1-V5 (MUST FAIL on current code)
+  # 4. Run failing reproduction tests for V1-V5 (MUST FAIL on the audited commit; since the fixes they
+  #    have no tag, run in step 3 and pass)
   TMPDIR=/tmp go test -race -tags=audit -v -run '^TestAudit_' ./internal/orchestrator ./internal/runtime/docker ./internal/netpolicy
 
   # 5. Run raw-input fuzzers

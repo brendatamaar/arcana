@@ -1,5 +1,3 @@
-//go:build audit
-
 package orchestrator
 
 import (
@@ -8,8 +6,8 @@ import (
 	"time"
 )
 
-// V4a (INV-4, Severity: High): Docker create did the work but the reply was lost;
-// DB row is marked failed, and with no running orphan sweep the container leaks past 5 minutes.
+// V4a (INV-4, Severity: High), from the audit: Docker did the work of a create but the reply was lost.
+// The row is failed, and without a running sweep the container leaked past 5 minutes.
 func TestAudit_V4a_INV4_ReplyLostCreateLeaksPast5Minutes(t *testing.T) {
 	s, driver, owner, _, clock := auditFixture(t)
 	ctx := context.Background()
@@ -19,10 +17,11 @@ func TestAudit_V4a_INV4_ReplyLostCreateLeaksPast5Minutes(t *testing.T) {
 		t.Fatal("expected create error on reply lost")
 	}
 
-	// Advance clock past INV-4's 5-minute orphan deadline and run periodic maintenance (Reap + Watch).
+	// Advance clock past INV-4's 5-minute orphan deadline and run periodic maintenance (Reap, Watch and Sweep).
 	clock.Advance(6 * time.Minute)
 	_ = s.Reap(ctx)
 	_ = s.Watch(ctx)
+	_ = s.Sweep(ctx)
 
 	instances, err := driver.List(ctx)
 	if err != nil {

@@ -75,6 +75,9 @@ func (s *Service) releaseInstance(ctx context.Context, c *claim) *destroyAttempt
 		attempt = s.startInstanceDestroyAt(ctx, now, runtime.Instance{ID: c.instance, SandboxID: c.id})
 	}
 	delete(s.claims, c.id)
+	if c.returned != nil {
+		s.wakeSweep() // the driver was called and the create failed, so it may have left something
+	}
 	return attempt
 }
 

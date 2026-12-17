@@ -232,12 +232,12 @@ func (m *Metrics) ObserveAudit(event audit.Event) {
 		}
 		m.egress.WithLabelValues(decision).Inc()
 	case "reconcile.orphan":
-		m.Orphan(details.Kind)
+		m.orphan(details.Kind)
 	}
 }
 
-// Orphan records only the fixed resource-kind vocabulary.
-func (m *Metrics) Orphan(kind string) {
+// orphan records only the fixed resource-kind vocabulary.
+func (m *Metrics) orphan(kind string) {
 	switch kind {
 	case "container", "volume", "network":
 		m.orphans.WithLabelValues(kind).Inc()

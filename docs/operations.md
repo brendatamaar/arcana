@@ -26,13 +26,26 @@ Shutdown waits up to `server.shutdown_timeout_seconds`.
 
 Startup waits at most 20 seconds for sandboxes that must be destroyed. A destroy
 that takes longer continues in the background, and `arcana_healthy` is 0 until it
-succeeds. With Docker, a volume, network or proxy that cannot be removed within
-the startup limits is logged as a warning and **stays until the next start**.
+succeeds. With Docker, removing other leftovers at startup takes at most 20
+seconds too; what is left is logged and removed while the server runs.
 
 With Docker, creating a sandbox takes at most two minutes; then it ends as
-`failed` with reason `create_timeout`. Docker can still finish such a create a
-moment later. That container is idle and belongs to nobody, but it uses memory
-until the next start of Arcana removes it.
+`failed` with reason `create_timeout`.
+
+### Cleanup while the server runs
+
+With Docker, Arcana looks every minute, and after a create that failed, for
+containers, proxies, networks and volumes of this installation that belong to no
+sandbox, and removes them. Examples are a container that Docker finished after
+its create was cancelled, or a volume that could not be removed at first. Each
+removal is an audit event `reconcile.orphan` and counts in
+`arcana_reconcile_orphans_total`.
+
+Nothing is removed while Arcana cannot read its database, cannot list the
+resources, or while `arcana doctor` is running. A resource with a missing or
+unexpected `arcana.*` label is logged once as a warning and **never** removed;
+look at it and remove it yourself. If leftovers cannot be removed for more than
+four minutes, `arcana_healthy` is 0.
 
 ### One server per data directory
 
@@ -50,8 +63,10 @@ user. On a new installation, start the server or run doctor **as the server's
 user** first: whoever comes first owns the database, and a server that runs as a
 normal user cannot open files that belong to root.
 
-Do not run `arcana doctor` while the server is starting: its check can fail, because
-startup may remove the test sandbox. It is safe to run it again.
+With Docker, `arcana doctor` is safe at any time, also while the server starts, once the
+server has created that file: do not run it during the very first start. With
+containerd or Firecracker do not run it while the server is starting: its check can
+fail, because startup may remove the test sandbox. It is safe to run it again.
 
 ## API keys
 
@@ -80,8 +95,9 @@ unauthenticated, so keep it on loopback or a private network. Series are
 prefixed `arcana_`: API request counts and latency, sandbox create latency and
 destroy counts, exec counts and duration, egress decisions and reconcile
 orphans. `arcana_healthy` is 0 while sandbox destroys keep failing or hanging,
-or while a create does not stop 30 seconds after it was given up. That usually
-means Docker is stuck. It returns to 1 once they end: alert on it, but do not restart Arcana for it, because that does not repair Docker.
+while a create does not stop 30 seconds after it was given up, or when leftovers
+could not be removed for more than four minutes. That usually means Docker is
+stuck. It returns to 1 once they end: alert on it, but do not restart Arcana for it, because that does not repair Docker.
 `GET /v1/health` is only a liveness check and stays 200. A Prometheus and Grafana stack with a provisioned dashboard is in
 [`deploy/compose`](https://github.com/brendatamaar/arcana/blob/main/deploy/compose/README.md).
 
@@ -114,7 +130,8 @@ those at startup.
 Stop Arcana before you restore a backup, and never replace the database while it
 runs. A restored database does not know anything that happened after the backup.
 At the next start Arcana **deletes** sandboxes, workspaces and snapshots that were
-created since then, because nothing records who owns them. API keys that were
+created since then, because nothing records who owns them. If you replace the
+database of a running server, that happens within a minute. API keys that were
 revoked since then are valid again, so revoke them once more. If you need a
 sandbox that is newer than the backup, download its files before you restore.
 
