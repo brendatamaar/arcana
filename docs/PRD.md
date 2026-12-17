@@ -1072,7 +1072,7 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
   The sweep never removes an owned resource, and ownership is established by recorded facts, not by a grace period alone. A standalone gate uses its own installation ID. On its next run it removes only leftovers of runs that fail the liveness check.
 - **Why.** Leaks hold memory, disk and subnets until an operator notices. A wrong removal destroys live work, which is worse. A deadline on creates keeps the protection from becoming a leak of its own. The deadline is generous on purpose: the Docker driver does not pull images (it only inspects the image and fails if it is missing), and the measured cold create maximum is about 1.2 seconds.
 - **Scope.** Docker resources of one installation ID. The containerd and Firecracker drivers are frozen and receive bug fixes only.
-- **Status.** not met. `Reconcile` runs once at startup, before the listener opens. While the server runs, only the destroy path removes resources, so a failed or half-finished create leaks until the next restart. Warm-pool members have no database row (§11), so a running sweep must treat the pool as an owner. With Docker, a create has its deadline of 2 minutes, keeps its ownership until it has stopped and counts as capacity meanwhile (`TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline`, the `TestDeadline_*` tests). What Docker finishes after a cancelled create still stays until the next start. The gate has no run ID or liveness check yet.
+- **Status.** met for the server on Docker; gate part not built. Every sandbox ID has an owner in memory from before its first resource until its row or its destroy takes over, and a create ends at its deadline of 2 minutes (`TestAudit_V4b_INV4_NoTwoMinuteCreateDeadline`, the `TestDeadline_*` tests). A sweep runs every minute, after a failed create and at startup. It reads memory and then the database again immediately before each delete, and deletes nothing if an owner is unclear (the `TestSweep_*` tests, some on real Docker with `runsc`, including a random stress test). If a pass stays incomplete for more than 4 minutes, Arcana reports itself unhealthy. A resource with unexpected labels is logged and stays until an operator removes it. The gate has no run ID or liveness check yet.
 - **Check.** Quint for:
   - the ordering "an owner is recorded before its resource exists";
   - sweep against create and pool fill, including that ownership ends only after the create has stopped;
@@ -1190,7 +1190,7 @@ Quint and Bend are used only for Arcana's own specifications, never for users' r
 | INV-1 | unclear | v0.5 | Bend, Quint, tests |
 | INV-2 | met | v0.5 (keep) | Quint, tests (`TestAudit_V1_INV2_WatchdogAdmittedAfterDestroy`, `TestAudit_V1_INV2_DestroyBetweenActivityAndCreateExec`) |
 | INV-3 | met with fault injection; unresponsive Docker test pending | v0.5 (keep) | Quint, tests |
-| INV-4 | not met | v0.5 | Quint, tests |
+| INV-4 | met for the server on Docker; gate part not built | v0.5 | Quint, tests |
 | INV-5 | met | v0.5 (keep) | Bend, tests |
 | INV-6 | unclear | v0.5 (runs: v0.6) | Bend, tests |
 | INV-7 | met | v0.5 (keep) | Bend, tests |
