@@ -112,8 +112,8 @@ type Unsupported struct{ Feature string }
 func (e Unsupported) Error() string { return "unsupported runtime feature: " + e.Feature }
 
 // BoundedCreator is implemented by drivers whose Create may be given up on. The orchestrator then
-// re-reads the sandbox record after a failed write before it destroys anything. Other drivers are
-// called as before.
+// cancels a create at its deadline and returns without waiting for it. After a failed write it
+// re-reads the sandbox record before it destroys anything. Other drivers are called as before.
 type BoundedCreator interface {
 	// BoundedCreate only marks the driver.
 	BoundedCreate()

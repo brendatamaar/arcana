@@ -65,7 +65,7 @@ func (SystemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.New
 type Service struct {
 	audit       *audit.Writer
 	ownMu       sync.Mutex // guards pool and claims, so an instance can move between them in one step
-	poolFillMu  sync.Mutex
+	fillGate    chan struct{}
 	pool        map[string][]runtime.Instance
 	claims      map[string]*claim
 	store       *store.Store
@@ -99,7 +99,7 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
 }
 
 // WithLogger sets where startup reports what it could not finish. Call it before Reconcile.
@@ -136,10 +136,13 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	if err != nil {
 		return db.Sandbox{}, fmt.Errorf("generating sandbox ID: %w", err)
 	}
+	d := s.startDeadline(ctx, createDeadline)
+	defer d.stop()
 	select {
 	case s.createGate <- struct{}{}:
-	case <-ctx.Done():
-		return db.Sandbox{}, ctx.Err()
+	case <-d.ctx.Done():
+		_, err = d.outcome(d.ctx.Err())
+		return db.Sandbox{}, err
 	}
 	// Restores need a fresh instance whose provenance is recorded, so they bypass the pool.
 	var c *claim
@@ -159,19 +162,21 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 		plan.source = "snapshot"
 	}
 	if !pooled {
-		if err := s.makePoolRoom(ctx, c); err != nil {
+		if err := s.makePoolRoom(d, c); err != nil {
 			s.release(c)
 			<-s.createGate
+			_, err = d.outcome(err)
 			return db.Sandbox{}, err
 		}
 	}
-	row, err := s.reserve(ctx, principal, c, plan)
+	row, err := s.reserve(d.ctx, principal, c, plan)
 	if err != nil {
 		// Before the gate opens, so a refused member keeps counting as capacity.
-		rejected, settleErr := s.refuse(ctx, c, err)
+		reason, err := d.outcome(err)
+		rejected, settleErr := s.refuse(ctx, c, err, reason)
 		<-s.createGate
 		if rejected != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+			cleanupCtx, cancel := context.WithTimeout(d.limit, recordTimeout)
 			defer cancel()
 			settleErr = rejected.wait(cleanupCtx)
 		}
@@ -180,9 +185,10 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	<-s.createGate
 	instance := c.instance
 	if !pooled {
-		created, err := s.driver.Create(ctx, plan.spec)
+		created, err := s.runCreate(d, c, plan.spec)
 		if err != nil {
-			return db.Sandbox{}, errors.Join(fmt.Errorf("%w: creating instance: %w", ErrRuntime, err), s.failCreate(ctx, c, row, "create_failed"))
+			reason, err := d.outcome(fmt.Errorf("%w: creating instance: %w", ErrRuntime, err))
+			return db.Sandbox{}, errors.Join(err, s.failCreate(ctx, c, row, reason))
 		}
 		instance = created.ID
 		s.setInstance(c, instance)
@@ -196,7 +202,7 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 		return result, nil
 	}
 	var attempt *destroyAttempt
-	if !s.settles() {
+	if !s.bounded() {
 		attempt = s.releaseInstance(ctx, c)
 	} else {
 		var settled db.Sandbox
@@ -213,26 +219,26 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	return db.Sandbox{}, err
 }
 
-// settles reports whether the driver supports settling failed database writes. Other drivers keep
-// the behaviour they had before.
-func (s *Service) settles() bool {
+// bounded reports whether the driver opts in to the create deadline and to settling failed database
+// writes. Other drivers keep the behaviour they had before.
+func (s *Service) bounded() bool {
 	_, ok := s.driver.(runtime.BoundedCreator)
 	return ok
 }
 
 // refuse ends the claim of a create that got no reservation. A commit that only reported an error
 // leaves a row, which must end first. The attempt is nil if there is no instance to destroy yet.
-func (s *Service) refuse(ctx context.Context, c *claim, cause error) (*destroyAttempt, error) {
-	if !s.settles() || errors.Is(cause, ErrQuota) {
+func (s *Service) refuse(ctx context.Context, c *claim, cause error, reason string) (*destroyAttempt, error) {
+	if !s.bounded() || errors.Is(cause, ErrQuota) {
 		return s.releaseInstance(ctx, c), nil
 	}
-	_, attempt, err := s.settleAndRelease(ctx, c, "create_failed")
+	_, attempt, err := s.settleAndRelease(ctx, c, reason)
 	return attempt, err
 }
 
-// failCreate ends a row whose create left no instance.
+// failCreate ends a row whose create left no instance, or was abandoned.
 func (s *Service) failCreate(ctx context.Context, c *claim, row db.Sandbox, reason string) error {
-	if s.settles() {
+	if s.bounded() {
 		_, _, err := s.settleAndRelease(ctx, c, reason)
 		return err
 	}

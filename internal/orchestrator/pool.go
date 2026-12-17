@@ -51,13 +51,20 @@ func (s *Service) PoolAvailable() map[string]int {
 
 // FillPool creates at most one member per call, bounding work and runtime admission.
 func (s *Service) FillPool(ctx context.Context) error {
-	s.poolFillMu.Lock()
-	defer s.poolFillMu.Unlock()
+	select {
+	case s.fillGate <- struct{}{}:
+		defer func() { <-s.fillGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	select {
 	case s.createGate <- struct{}{}:
 		defer func() { <-s.createGate }()
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if s.abandonedFill() {
+		return nil // one at most: it still uses capacity and the driver
 	}
 	for _, template := range s.cfg.Templates {
 		s.ownMu.Lock()
@@ -82,12 +89,8 @@ func (s *Service) FillPool(ctx context.Context) error {
 			return err
 		}
 		plan.spec.PoolTemplate = template.Name
-		c := s.claimID(plan.spec.SandboxID, "")
-		createCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		instance, err := s.driver.Create(createCtx, plan.spec)
-		cancel()
+		instance, c, err := s.fillOne(ctx, plan.spec)
 		if err != nil {
-			s.release(c)
 			return err
 		}
 		s.ownMu.Lock()
@@ -99,6 +102,27 @@ func (s *Service) FillPool(ctx context.Context) error {
 		return nil
 	}
 	return nil
+}
+
+// fillOne creates one member within fillDeadline. Its claim ends when the pool has taken it.
+func (s *Service) fillOne(ctx context.Context, spec runtime.Spec) (runtime.Instance, *claim, error) {
+	if !s.bounded() {
+		limited, cancel := context.WithTimeout(ctx, fillDeadline)
+		defer cancel()
+		ctx = limited
+	}
+	d := s.startDeadline(ctx, fillDeadline)
+	defer d.stop()
+	c := s.claimID(spec.SandboxID, "")
+	s.ownMu.Lock()
+	c.fill = true
+	s.ownMu.Unlock()
+	instance, err := s.runCreate(d, c, spec)
+	if err != nil {
+		s.releaseInstance(ctx, c) // an abandoned create keeps its claim
+		_, err = d.outcome(err)
+	}
+	return instance, c, err
 }
 
 func (s *Service) maintainPool(ctx context.Context, logger *slog.Logger) {
@@ -124,8 +148,12 @@ func (s *Service) maintainPool(ctx context.Context, logger *slog.Logger) {
 }
 
 func (s *Service) drainPool(ctx context.Context) error {
-	s.poolFillMu.Lock()
-	defer s.poolFillMu.Unlock()
+	select {
+	case s.fillGate <- struct{}{}:
+		defer func() { <-s.fillGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	s.ownMu.Lock()
 	members := s.pool
 	s.pool = make(map[string][]runtime.Instance)
@@ -142,7 +170,8 @@ func (s *Service) drainPool(ctx context.Context) error {
 // makePoolRoom evicts an unused member before a cold reservation needs its slot.
 // Caller holds createGate, shared with the filler and all reservations. An evicted member never
 // returns to the pool: its destroy may still be running after a failure is reported.
-func (s *Service) makePoolRoom(ctx context.Context, self *claim) error {
+func (s *Service) makePoolRoom(d *deadline, self *claim) error {
+	ctx := d.ctx
 	active, err := s.store.Queries.CountActiveSandboxes(ctx, "")
 	if err != nil {
 		return err
@@ -169,7 +198,7 @@ func (s *Service) makePoolRoom(ctx context.Context, self *claim) error {
 	if !full {
 		return nil
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cleanup, cancel := context.WithTimeout(d.limit, 10*time.Second)
 	defer cancel()
 	if evicted.ID != "" {
 		s.publishPool(evictedTemplate, level)

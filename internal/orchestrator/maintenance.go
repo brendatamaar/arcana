@@ -56,7 +56,7 @@ func (s *Service) Reap(ctx context.Context) error {
 
 func (s *Service) reapPass(ctx context.Context) error {
 	_, err := s.startDueDestroys(ctx)
-	return errors.Join(err, s.destroyFailure())
+	return errors.Join(err, s.destroyFailure(), s.createFailure())
 }
 
 // startDueDestroys records every due destroy before it starts any, and never waits for the runtime.
@@ -188,9 +188,13 @@ func (s *Service) maintenanceLoop(ctx context.Context, interval time.Duration, a
 }
 
 // Shutdown preserves healthy instances unless explicitly configured otherwise. It also ends the
-// destroys still in flight, so call it after everything that could start one has stopped.
+// creates and destroys still in flight, so call it after everything that could start one has stopped.
 func (s *Service) Shutdown(ctx context.Context) error {
-	defer s.stopDestroys(ctx)
+	waitCreates := s.cancelCreates()
+	defer func() {
+		waitCreates(ctx)
+		s.stopDestroys(ctx) // last, because a create that ends late may start one
+	}()
 	if !s.cfg.Server.DestroyOnShutdown {
 		return nil
 	}

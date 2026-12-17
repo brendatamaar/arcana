@@ -213,9 +213,12 @@ func (s *Service) giveUpDestroys(late func(*destroyAttempt) bool) {
 	}
 }
 
-// Healthy is false while the last destroy of any sandbox failed or is past its timeout. It says
-// nothing about liveness: restarting Arcana does not repair the runtime.
+// Healthy is false while the last destroy of any sandbox failed or is past its timeout, or while a
+// create does not stop after its deadline. It says nothing about liveness: restarting Arcana does not repair the runtime.
 func (s *Service) Healthy() bool {
+	if s.createFailure() != nil {
+		return false
+	}
 	now := s.clock.Now()
 	r := &s.destroys
 	r.mu.Lock()

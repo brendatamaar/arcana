@@ -30,6 +30,13 @@ type claim struct {
 	instance string
 	// unsettled is the end reason still to be written because the database did not confirm the row.
 	unsettled string
+	fill      bool
+
+	// running is true while the driver creates this ID. The claim cannot end before it has returned.
+	running     bool
+	abandonedAt time.Time // when the caller gave up on it, or zero
+	cancel      context.CancelCauseFunc
+	returned    <-chan struct{} // closes when the driver call and its record have finished
 }
 
 // claimID registers the owner of an ID. Call it before anything can create a resource for the ID.
@@ -53,14 +60,15 @@ func (s *Service) release(c *claim) bool {
 	return held
 }
 
-// releaseInstance ends a claim and destroys its instance, if it has one. The instance counts as
+// releaseInstance ends a claim and destroys its instance, if it has one. While the driver still
+// creates it, the claim stays; the driver's return ends it. The instance counts as
 // unrecorded before the claim goes, so it never drops out of the capacity. nil means nothing to do.
 func (s *Service) releaseInstance(ctx context.Context, c *claim) *destroyAttempt {
 	now := s.clock.Now()
 	s.ownMu.Lock()
 	defer s.ownMu.Unlock()
-	if s.claims[c.id] != c {
-		return nil // already ended by someone else
+	if s.claims[c.id] != c || c.running {
+		return nil // already ended by someone else, or the driver still works on it
 	}
 	var attempt *destroyAttempt
 	if c.instance != "" {

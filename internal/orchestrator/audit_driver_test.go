@@ -173,6 +173,9 @@ func (d *faultDriver) Create(ctx context.Context, spec runtime.Spec) (runtime.In
 		case <-gate:
 			return d.Driver.Create(ctx, spec)
 		}
+	case faultDeaf:
+		<-gate
+		return d.Driver.Create(context.WithoutCancel(ctx), spec)
 	default:
 		return d.Driver.Create(ctx, spec)
 	}
