@@ -255,9 +255,6 @@ func (d *Driver) createOptions(spec runtime.Spec) client.ContainerCreateOptions 
 	return client.ContainerCreateOptions{Name: sandboxName(spec.SandboxID), Config: &container.Config{Image: spec.Image, User: "1000:1000", WorkingDir: workdir, Env: env, Labels: labels, Entrypoint: []string{"/bin/sleep"}, Cmd: []string{"infinity"}, NetworkDisabled: true, Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}}, HostConfig: host}
 }
 
-// BoundedCreate marks a driver whose Create stops when its context ends.
-func (*Driver) BoundedCreate() {}
-
 // Create starts a safely configured instance, cleaning up partially-created resources.
 func (d *Driver) Create(ctx context.Context, spec runtime.Spec) (instance runtime.Instance, resultErr error) {
 	if err := validateSpec(spec); err != nil {

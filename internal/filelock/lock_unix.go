@@ -8,12 +8,17 @@ import (
 	"syscall"
 )
 
-// lock never blocks. Closing the file releases it.
+// lock never blocks. Closing the file releases it, as unlock does.
 func lock(file *os.File, exclusive bool) error {
-	how := syscall.LOCK_SH
 	if exclusive {
-		how = syscall.LOCK_EX
+		return flock(file, syscall.LOCK_EX)
 	}
+	return flock(file, syscall.LOCK_SH)
+}
+
+func unlock(file *os.File) error { return flock(file, syscall.LOCK_UN) }
+
+func flock(file *os.File, how int) error {
 	raw, err := file.SyscallConn()
 	if err != nil {
 		return err

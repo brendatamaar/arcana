@@ -63,6 +63,20 @@ func AcquireServe(dataDir string) (_ *Serve, err error) {
 	return &Serve{serve, doctor}, nil
 }
 
+// DoctorIdle returns an error while `arcana doctor` may have a test sandbox. It does not wait. It takes
+// the lock exclusively for a moment; a doctor that starts just then waits for it.
+func (s *Serve) DoctorIdle() error {
+	if err := lock(s.doctor, true); errors.Is(err, ErrHeld) {
+		return errors.New("arcana doctor is running")
+	} else if err != nil {
+		return fmt.Errorf("checking for a running arcana doctor: %w", err)
+	}
+	if err := unlock(s.doctor); err != nil {
+		return fmt.Errorf("releasing the doctor lock: %w", err)
+	}
+	return nil
+}
+
 // Close releases the locks.
 func (s *Serve) Close() error { return errors.Join(s.doctor.Close(), s.serve.Close()) }
 

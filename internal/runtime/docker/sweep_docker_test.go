@@ -1,5 +1,3 @@
-//go:build audit
-
 package docker
 
 import (
@@ -14,7 +12,7 @@ import (
 	"github.com/brendatamaar/arcana/internal/store"
 )
 
-// V4 (INV-4, Severity: High): When ContainerStart fails AND the best-effort VolumeRemove
+// V4 (INV-4, Severity: High), from the audit: when ContainerStart fails AND the best-effort VolumeRemove
 // during Create fails, the named workspace volume stays leaked in Docker Engine.
 // After Docker recovers, running the periodic sweep MUST remove the leaked volume while
 // keeping an owned sandbox's container and volume intact.
@@ -66,7 +64,7 @@ func TestAudit_V4_Docker_PartialCreateCleanupFailureLeaksVolume(t *testing.T) {
 		t.Fatal("expected Create to fail on injected start failure")
 	}
 
-	// 3. Docker recovers; run the running sweep (currently no running sweep exists on Service).
+	// 3. Docker recovers; run the sweep.
 	engine.mu.Lock()
 	engine.startFailure = false
 	engine.volumeRemoveFail = false

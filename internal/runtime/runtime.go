@@ -114,15 +114,9 @@ type Unsupported struct{ Feature string }
 
 func (e Unsupported) Error() string { return "unsupported runtime feature: " + e.Feature }
 
-// BoundedCreator is implemented by drivers whose Create may be given up on. The orchestrator then
-// cancels a create at its deadline and returns without waiting for it. After a failed write it
-// re-reads the sandbox record before it destroys anything. Other drivers are called as before.
-type BoundedCreator interface {
-	// BoundedCreate only marks the driver.
-	BoundedCreate()
-}
-
-// Sweeper is implemented by drivers whose leaked resources can be removed while the server runs.
+// Sweeper is implemented by drivers whose leaked resources can be removed while the server runs. The
+// orchestrator may then also give up on a Create: it cancels it at its deadline and returns without
+// waiting for it, because the sweep finds what appears later. Other drivers are called as before.
 type Sweeper interface {
 	// ListManaged returns the sandboxes that have a resource of any kind. An error means that the
 	// result must not be used.
