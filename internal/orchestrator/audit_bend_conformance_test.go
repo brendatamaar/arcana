@@ -96,6 +96,7 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 		"await_cancel":     execAwaitCancel{},
 		"await_command":    execAwaitCommand{},
 		"completed":        execCompleted{},
+		"not_started":      execNotStarted{},
 		"failed_uncertain": execFailed{"exec_uncertain"},
 		"failed_deadline":  execFailed{"exec_deadline"},
 	}
@@ -104,6 +105,7 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 		"cancellation_completed": cancellationCompleted{},
 		"client_cancelled":       clientCancelled{},
 		"helper_failed":          helperFailed{},
+		"never_started":          neverStarted{},
 		"hard_deadline":          hardDeadline{},
 	}
 	encodeState := func(s execState) string {
@@ -118,6 +120,8 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 			return "await_command"
 		case execCompleted:
 			return "completed"
+		case execNotStarted:
+			return "not_started"
 		case execFailed:
 			if v.reason == "exec_deadline" {
 				return "failed_deadline"
@@ -140,6 +144,8 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 				hasSchedule = true
 			case persistExec:
 				return "persist"
+			case closeExec:
+				return "close"
 			case destroyExecSandbox:
 				if v.reason == "exec_deadline" {
 					return "destroy_deadline"
@@ -155,8 +161,11 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 
 	rows := loadBendVectors(t, "EXEC")
 	for _, r := range rows {
-		st := stateMap[r[0]]
-		in := inputMap[r[1]]
+		st, knownState := stateMap[r[0]]
+		in, knownInput := inputMap[r[1]]
+		if !knownState || !knownInput {
+			t.Fatalf("unknown vector %v", r)
+		}
 		wantNext := r[2]
 		wantCmd := r[3]
 		gotNext, gotCmds := execStep(st, in)

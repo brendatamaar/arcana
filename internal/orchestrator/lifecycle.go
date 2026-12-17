@@ -34,6 +34,9 @@ var (
 	ErrRuntime    = errors.New("runtime unavailable")
 	ErrExecLimit  = errors.New("exec concurrency limit reached")
 	ErrPath       = errors.New("invalid sandbox path")
+	// ErrNotStarted means that the runtime did not answer before the command was started, so it never
+	// ran and the sandbox stays. Callers may repeat it.
+	ErrNotStarted = fmt.Errorf("%w: the command did not start", ErrRuntime)
 )
 
 // Clock supplies timestamps to the orchestration shell.

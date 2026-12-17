@@ -289,6 +289,45 @@ func TestOutage_ShortDuringDiskCheck(t *testing.T) {
 	}
 }
 
+// Requests that arrive while Docker refuses connections never start anything.
+func TestOutage_RequestsThatNeverStart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	p, docker := outageServer(t, ctx, 3600) // no disk check interferes
+	for _, request := range []struct{ name, method, path, body string }{
+		{"command", "POST", "/exec", `{"cmd":["touch","/workspace/started"]}`},
+		{"read", "GET", "/files?path=/workspace/marker", ""},
+		{"upload", "PUT", "/files?path=/workspace/marker", "new content"},
+		{"archive upload", "PUT", "/files/archive?path=/workspace", "any"},
+		{"archive download", "GET", "/files/archive?path=/workspace", ""},
+		{"snapshot", "POST", "/snapshots", ""},
+	} {
+		id := p.marked(1)[0]
+		docker.refuse(true)
+		status, body, err := p.request(request.method, "/sandboxes/"+id+request.path, strings.NewReader(request.body))
+		docker.accept()
+		row := p.row(id)
+		t.Logf("%s: %d %s, sandbox %s %s", request.name, status, strings.TrimSpace(body), row.State, row.EndReason.String)
+		if err != nil || status != http.StatusServiceUnavailable || !strings.Contains(body, "runtime_unavailable") {
+			t.Errorf("%s: %d %s %v", request.name, status, body, err)
+		}
+		if row.State != "running" {
+			t.Errorf("%s: the sandbox was lost", request.name)
+			continue
+		}
+		for _, exec := range p.execs(id) {
+			if !exec.EndedAt.Valid {
+				t.Errorf("%s: an open record: %+v", request.name, exec)
+			}
+		}
+		p.kept(id)
+		if output, _ := p.exec(id, "ls", "/workspace"); output != "marker\n" {
+			t.Errorf("%s: the workspace has %q", request.name, output)
+		}
+		p.call(http.StatusNoContent, "DELETE", "/sandboxes/"+id, "")
+	}
+}
+
 // silence makes Docker accept requests and not answer them until the returned function is called.
 func (p *dockerProxy) silence() (end func()) {
 	back := make(chan struct{})
@@ -338,6 +377,41 @@ func TestOutage_IdleSandboxes(t *testing.T) {
 			if lost > 0 {
 				t.Errorf("%s %s: sandboxes were lost", kind, outage)
 			}
+		}
+	}
+}
+
+// A command that runs when Docker disappears has an unknown result.
+func TestOutage_RunningCommandEndsTheSandbox(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	p, docker := outageServer(t, ctx, 3600)
+	id := p.marked(1)[0]
+	type answer struct {
+		status int
+		body   string
+	}
+	result := make(chan answer, 1)
+	started := docker.during(func(_ *http.Request, path string) bool { return strings.HasSuffix(path, "/start") }, func() {})
+	go func() {
+		status, body, _ := p.request("POST", "/sandboxes/"+id+"/exec", strings.NewReader(`{"cmd":["sleep","20"]}`))
+		result <- answer{status, body}
+	}()
+	<-started
+	time.Sleep(2 * time.Second)
+	docker.refuse(true)
+	time.Sleep(500 * time.Millisecond)
+	docker.accept()
+	if got := <-result; got.status != http.StatusServiceUnavailable {
+		t.Fatal("an uncertain command:", got)
+	}
+	p.within(60*time.Second, "the end", func() bool { return p.row(id).State == "destroyed" })
+	if reason := p.row(id).EndReason.String; reason != "exec_uncertain" {
+		t.Fatal(reason)
+	}
+	for _, row := range p.execs(id) {
+		if row.Kind == "user" && (row.ExitCode.Valid || !row.EndedAt.Valid) {
+			t.Fatalf("%+v", row)
 		}
 	}
 }

@@ -29,8 +29,9 @@ type ExecResult struct {
 	TimedOut, Truncated, Cancelled bool
 }
 type jobResult struct {
-	status *protocol.Status
-	err    error
+	status     *protocol.Status
+	err        error
+	notStarted bool // proven: the command never ran
 }
 
 // execKind says whose work an exec row is. Unfinished user and file work keeps a sandbox from idling
@@ -173,6 +174,9 @@ func (s *Service) superviseExec(ctx context.Context, p auth.Principal, row db.Sa
 			if outcome.err != nil {
 				input = helperFailed{}
 			}
+			if outcome.notStarted {
+				input = neverStarted{}
+			}
 		case err := <-cancellation:
 			cancellation = nil
 			cancelErr = err
@@ -187,16 +191,30 @@ func (s *Service) superviseExec(ctx context.Context, p auth.Principal, row db.Sa
 		case <-cancelDeadline:
 			input = hardDeadline{}
 		}
-		// A completion racing an already-fired deadline cannot bypass the host guard.
-		select {
-		case <-timer.Chan():
-			input = hardDeadline{}
-		default:
+		// A completion racing an already-fired deadline cannot bypass the host guard. A command that
+		// never ran is not a completion.
+		if !outcome.notStarted {
+			select {
+			case <-timer.Chan():
+				input = hardDeadline{}
+			default:
+			}
+			select {
+			case <-cancelDeadline:
+				input = hardDeadline{}
+			default:
+			}
 		}
-		select {
-		case <-cancelDeadline:
-			input = hardDeadline{}
-		default:
+		// A result that arrived together with the deadline may prove that the command never ran.
+		if _, late := input.(hardDeadline); late && done != nil {
+			select {
+			case outcome = <-done:
+				done = nil
+				if outcome.notStarted {
+					input = neverStarted{}
+				}
+			default:
+			}
 		}
 		var commands []execCommand
 		state, commands = execStep(state, input)
@@ -231,6 +249,14 @@ func (s *Service) superviseExec(ctx context.Context, p auth.Principal, row db.Sa
 				outcome.status = nil
 				outcome.err = errors.Join(fmt.Errorf("%w: %s", ErrRuntime, effect.reason), outcome.err, cancelErr, destroyErr)
 				return s.finishExec(ctx, row, id, started, output, outcome, effect.reason == "exec_deadline", plan.maintenance)
+			case closeExec:
+				cancel()
+				if cancellation != nil {
+					<-cancellation
+					cancellation = nil
+				}
+				outcome.err = fmt.Errorf("%w: %w", ErrNotStarted, outcome.err)
+				return s.finishExec(ctx, row, id, started, output, outcome, false, plan.maintenance)
 			case persistExec:
 				return s.finishExec(ctx, row, id, started, output, outcome, false, plan.maintenance)
 			}
@@ -327,7 +353,9 @@ func (s *Service) runHelper(ctx context.Context, instance, id string, plan execP
 	}
 	exit, err := s.transfer(ctx, instance, request, stdin, output, attached)
 	if err != nil {
-		return jobResult{err: err}
+		// Only this request starts the command. The same error from a later one proves nothing.
+		var notStarted runtime.NotStarted
+		return jobResult{err: err, notStarted: errors.As(err, &notStarted)}
 	}
 	if exit.ExitCode != 0 && exit.ExitCode != 124 {
 		return jobResult{err: errors.New("helper transport did not confirm completion")}

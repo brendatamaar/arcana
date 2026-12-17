@@ -49,6 +49,13 @@ law exec_hard_deadline_destroys:
   for h: {M.exec_is_terminal(s) == False{} : Bool}
   {M.exec_step_cmd(M.exec_step(s, M.InHardDeadline{})) == M.CmdDestroy{M.FailDeadline{}} : M.ExecCmd}
 
+# A command that provably never started closes its record. With exec_persist_iff_completed, it is never
+# a completion.
+law exec_never_started_closes:
+  for +s: M.ExecState
+  for h: {M.exec_is_terminal(s) == False{} : Bool}
+  {M.exec_step(s, M.InNeverStarted{}) == M.ExecStepResult{M.ExecNotStarted{}, M.CmdClose{}} : M.ExecStepResult}
+
 # CmdPersist is emitted if and only if a non-terminal state transitions to ExecCompleted.
 law exec_persist_iff_completed:
   for +s: M.ExecState

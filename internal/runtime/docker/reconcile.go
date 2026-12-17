@@ -21,9 +21,12 @@ type limits struct {
 	list  time.Duration // listing networks and checking the proxy image; for the sweep, each list
 	proxy time.Duration // one try to restart one proxy
 	check time.Duration // asking Docker whether it still answers
+	// start bounds the requests before the one that starts a command. It is below the 10 seconds after
+	// which a cancelled command counts as uncertain, so a command that never started ends as that.
+	start time.Duration
 }
 
-var defaultLimits = limits{list: 15 * time.Second, proxy: 20 * time.Second, check: 5 * time.Second}
+var defaultLimits = limits{list: 15 * time.Second, proxy: 20 * time.Second, check: 5 * time.Second, start: 8 * time.Second}
 
 const startupWorkers = 4
 

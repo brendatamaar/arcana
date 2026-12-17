@@ -124,6 +124,7 @@ type ExecState is Data:
   ExecAwaitCancel{}
   ExecAwaitCommand{}
   ExecCompleted{}
+  ExecNotStarted{}
   ExecFailed{reason: ExecFailReason}
 
 type ExecInput is Data:
@@ -131,6 +132,7 @@ type ExecInput is Data:
   InCancellationCompleted{}
   InClientCancelled{}
   InHelperFailed{}
+  InNeverStarted{}
   InHardDeadline{}
 
 type ExecCmd is Data:
@@ -138,6 +140,7 @@ type ExecCmd is Data:
   CmdCancelAndSchedule{}
   CmdDestroy{reason: ExecFailReason}
   CmdPersist{}
+  CmdClose{}
 
 type ExecStepResult is Data:
   ExecStepResult{next: ExecState, cmd: ExecCmd}
@@ -145,6 +148,8 @@ type ExecStepResult is Data:
 def exec_is_terminal(s: ExecState) -> Bool:
   match s:
     case ExecCompleted{}:
+      True{}
+    case ExecNotStarted{}:
       True{}
     case ExecFailed{_}:
       True{}
@@ -169,10 +174,14 @@ def exec_step(+s: ExecState, i: ExecInput) -> ExecStepResult:
   match s i:
     case ExecCompleted{} _:
       ExecStepResult{ExecCompleted{}, CmdNone{}}
+    case ExecNotStarted{} _:
+      ExecStepResult{ExecNotStarted{}, CmdNone{}}
     case ExecFailed{r} _:
       ExecStepResult{ExecFailed{r}, CmdNone{}}
     case _ InHelperFailed{}:
       ExecStepResult{ExecFailed{FailUncertain{}}, CmdDestroy{FailUncertain{}}}
+    case _ InNeverStarted{}:
+      ExecStepResult{ExecNotStarted{}, CmdClose{}}
     case _ InHardDeadline{}:
       ExecStepResult{ExecFailed{FailDeadline{}}, CmdDestroy{FailDeadline{}}}
     case ExecRunning{} InCommandCompleted{}:

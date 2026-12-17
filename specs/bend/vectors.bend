@@ -50,6 +50,8 @@ def exec_state_str(s: M.ExecState) -> String:
       "await_command"
     case M.ExecCompleted{}:
       "completed"
+    case M.ExecNotStarted{}:
+      "not_started"
     case M.ExecFailed{M.FailUncertain{}}:
       "failed_uncertain"
     case M.ExecFailed{M.FailDeadline{}}:
@@ -65,6 +67,8 @@ def exec_in_str(i: M.ExecInput) -> String:
       "client_cancelled"
     case M.InHelperFailed{}:
       "helper_failed"
+    case M.InNeverStarted{}:
+      "never_started"
     case M.InHardDeadline{}:
       "hard_deadline"
 
@@ -76,6 +80,8 @@ def exec_cmd_str(c: M.ExecCmd) -> String:
       "cancel_and_schedule"
     case M.CmdPersist{}:
       "persist"
+    case M.CmdClose{}:
+      "close"
     case M.CmdDestroy{M.FailUncertain{}}:
       "destroy_uncertain"
     case M.CmdDestroy{M.FailDeadline{}}:
@@ -146,10 +152,10 @@ def emit_steps(ps: List<&1, M.Phase>) -> String:
       String.append(emit_step_for(p, all_events()), emit_steps(rest))
 
 def all_exec_states() -> List<&1, M.ExecState>:
-  [M.ExecRunning{}, M.ExecCancelling{}, M.ExecAwaitCancel{}, M.ExecAwaitCommand{}, M.ExecCompleted{}, M.ExecFailed{M.FailUncertain{}}, M.ExecFailed{M.FailDeadline{}}]
+  [M.ExecRunning{}, M.ExecCancelling{}, M.ExecAwaitCancel{}, M.ExecAwaitCommand{}, M.ExecCompleted{}, M.ExecNotStarted{}, M.ExecFailed{M.FailUncertain{}}, M.ExecFailed{M.FailDeadline{}}]
 
 def all_exec_inputs() -> List<&1, M.ExecInput>:
-  [M.InCommandCompleted{}, M.InCancellationCompleted{}, M.InClientCancelled{}, M.InHelperFailed{}, M.InHardDeadline{}]
+  [M.InCommandCompleted{}, M.InCancellationCompleted{}, M.InClientCancelled{}, M.InHelperFailed{}, M.InNeverStarted{}, M.InHardDeadline{}]
 
 def fmt_exec_res(s: M.ExecState, i: M.ExecInput, r: M.ExecStepResult) -> String:
   match r:

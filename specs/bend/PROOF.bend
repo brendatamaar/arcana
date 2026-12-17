@@ -217,6 +217,22 @@ def L.exec_terminal_absorbs(s, i, h):
           {==}
         case M.InHelperFailed{}:
           {==}
+        case M.InNeverStarted{}:
+          {==}
+        case M.InHardDeadline{}:
+          {==}
+    case M.ExecNotStarted{}:
+      match i:
+        case M.InCommandCompleted{}:
+          {==}
+        case M.InCancellationCompleted{}:
+          {==}
+        case M.InClientCancelled{}:
+          {==}
+        case M.InHelperFailed{}:
+          {==}
+        case M.InNeverStarted{}:
+          {==}
         case M.InHardDeadline{}:
           {==}
     case M.ExecFailed{r}:
@@ -228,6 +244,8 @@ def L.exec_terminal_absorbs(s, i, h):
         case M.InClientCancelled{}:
           {==}
         case M.InHelperFailed{}:
+          {==}
+        case M.InNeverStarted{}:
           {==}
         case M.InHardDeadline{}:
           {==}
@@ -244,6 +262,8 @@ def L.exec_helper_failed_destroys(s, h):
       {==}
     case M.ExecCompleted{}:
       elim_empty({M.exec_step_cmd(M.exec_step(M.ExecCompleted{}, M.InHelperFailed{})) == M.CmdDestroy{M.FailUncertain{}} : M.ExecCmd}, absurd_true_eq_false(h))
+    case M.ExecNotStarted{}:
+      elim_empty({M.exec_step_cmd(M.exec_step(M.ExecNotStarted{}, M.InHelperFailed{})) == M.CmdDestroy{M.FailUncertain{}} : M.ExecCmd}, absurd_true_eq_false(h))
     case M.ExecFailed{r}:
       elim_empty({M.exec_step_cmd(M.exec_step(M.ExecFailed{r}, M.InHelperFailed{})) == M.CmdDestroy{M.FailUncertain{}} : M.ExecCmd}, absurd_true_eq_false(h))
 
@@ -259,8 +279,27 @@ def L.exec_hard_deadline_destroys(s, h):
       {==}
     case M.ExecCompleted{}:
       elim_empty({M.exec_step_cmd(M.exec_step(M.ExecCompleted{}, M.InHardDeadline{})) == M.CmdDestroy{M.FailDeadline{}} : M.ExecCmd}, absurd_true_eq_false(h))
+    case M.ExecNotStarted{}:
+      elim_empty({M.exec_step_cmd(M.exec_step(M.ExecNotStarted{}, M.InHardDeadline{})) == M.CmdDestroy{M.FailDeadline{}} : M.ExecCmd}, absurd_true_eq_false(h))
     case M.ExecFailed{r}:
       elim_empty({M.exec_step_cmd(M.exec_step(M.ExecFailed{r}, M.InHardDeadline{})) == M.CmdDestroy{M.FailDeadline{}} : M.ExecCmd}, absurd_true_eq_false(h))
+
+def L.exec_never_started_closes(s, h):
+  match s:
+    case M.ExecRunning{}:
+      {==}
+    case M.ExecCancelling{}:
+      {==}
+    case M.ExecAwaitCancel{}:
+      {==}
+    case M.ExecAwaitCommand{}:
+      {==}
+    case M.ExecCompleted{}:
+      elim_empty({M.exec_step(M.ExecCompleted{}, M.InNeverStarted{}) == M.ExecStepResult{M.ExecNotStarted{}, M.CmdClose{}} : M.ExecStepResult}, absurd_true_eq_false(h))
+    case M.ExecNotStarted{}:
+      elim_empty({M.exec_step(M.ExecNotStarted{}, M.InNeverStarted{}) == M.ExecStepResult{M.ExecNotStarted{}, M.CmdClose{}} : M.ExecStepResult}, absurd_true_eq_false(h))
+    case M.ExecFailed{r}:
+      elim_empty({M.exec_step(M.ExecFailed{r}, M.InNeverStarted{}) == M.ExecStepResult{M.ExecNotStarted{}, M.CmdClose{}} : M.ExecStepResult}, absurd_true_eq_false(h))
 
 def L.exec_persist_iff_completed(s, i):
   match s i:
@@ -272,6 +311,8 @@ def L.exec_persist_iff_completed(s, i):
       {==}
     case M.ExecRunning{} M.InHelperFailed{}:
       {==}
+    case M.ExecRunning{} M.InNeverStarted{}:
+      {==}
     case M.ExecRunning{} M.InHardDeadline{}:
       {==}
     case M.ExecCancelling{} M.InCommandCompleted{}:
@@ -281,6 +322,8 @@ def L.exec_persist_iff_completed(s, i):
     case M.ExecCancelling{} M.InClientCancelled{}:
       {==}
     case M.ExecCancelling{} M.InHelperFailed{}:
+      {==}
+    case M.ExecCancelling{} M.InNeverStarted{}:
       {==}
     case M.ExecCancelling{} M.InHardDeadline{}:
       {==}
@@ -292,6 +335,8 @@ def L.exec_persist_iff_completed(s, i):
       {==}
     case M.ExecAwaitCancel{} M.InHelperFailed{}:
       {==}
+    case M.ExecAwaitCancel{} M.InNeverStarted{}:
+      {==}
     case M.ExecAwaitCancel{} M.InHardDeadline{}:
       {==}
     case M.ExecAwaitCommand{} M.InCommandCompleted{}:
@@ -301,6 +346,8 @@ def L.exec_persist_iff_completed(s, i):
     case M.ExecAwaitCommand{} M.InClientCancelled{}:
       {==}
     case M.ExecAwaitCommand{} M.InHelperFailed{}:
+      {==}
+    case M.ExecAwaitCommand{} M.InNeverStarted{}:
       {==}
     case M.ExecAwaitCommand{} M.InHardDeadline{}:
       {==}
@@ -312,7 +359,21 @@ def L.exec_persist_iff_completed(s, i):
       {==}
     case M.ExecCompleted{} M.InHelperFailed{}:
       {==}
+    case M.ExecCompleted{} M.InNeverStarted{}:
+      {==}
     case M.ExecCompleted{} M.InHardDeadline{}:
+      {==}
+    case M.ExecNotStarted{} M.InCommandCompleted{}:
+      {==}
+    case M.ExecNotStarted{} M.InCancellationCompleted{}:
+      {==}
+    case M.ExecNotStarted{} M.InClientCancelled{}:
+      {==}
+    case M.ExecNotStarted{} M.InHelperFailed{}:
+      {==}
+    case M.ExecNotStarted{} M.InNeverStarted{}:
+      {==}
+    case M.ExecNotStarted{} M.InHardDeadline{}:
       {==}
     case M.ExecFailed{_} M.InCommandCompleted{}:
       {==}
@@ -321,6 +382,8 @@ def L.exec_persist_iff_completed(s, i):
     case M.ExecFailed{_} M.InClientCancelled{}:
       {==}
     case M.ExecFailed{_} M.InHelperFailed{}:
+      {==}
+    case M.ExecFailed{_} M.InNeverStarted{}:
       {==}
     case M.ExecFailed{_} M.InHardDeadline{}:
       {==}
