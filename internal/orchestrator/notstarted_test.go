@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/auth"
@@ -206,24 +207,26 @@ func (t gateTimer) Chan() <-chan time.Time { <-t.gate; return t.Timer.Chan() }
 // The proof arrives together with the deadline, and select may see the deadline first.
 func TestNotStarted_AtTheDeadline(t *testing.T) {
 	for range 20 {
-		s, helper, p, _, row, clock := execFixture(t)
-		driver := waitFake{helper, make(chan struct{}), make(chan struct{})}
-		s.driver = driver
-		gate := make(chan struct{})
-		s.clock = gateClock{clock, gate}
-		done := make(chan error, 1)
-		go func() { _, err := s.Exec(context.Background(), p, row.ID, argv("true")); done <- err }()
-		<-driver.asked
-		clock.fire(<-clock.timers)
-		close(driver.fail)
-		time.Sleep(5 * time.Millisecond) // the result is there before the supervisor looks
-		close(gate)
-		if err := <-done; !errors.Is(err, ErrNotStarted) {
-			t.Fatal(err)
-		}
-		if got, err := s.Get(context.Background(), p, row.ID); err != nil || got.State != string(Running) {
-			t.Fatal(got.State, got.EndReason.String, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			s, helper, p, _, row, clock := execFixture(t)
+			driver := waitFake{helper, make(chan struct{}), make(chan struct{})}
+			s.driver = driver
+			gate := make(chan struct{})
+			s.clock = gateClock{clock, gate}
+			done := make(chan error, 1)
+			go func() { _, err := s.Exec(context.Background(), p, row.ID, argv("true")); done <- err }()
+			<-driver.asked
+			clock.fire(<-clock.timers)
+			close(driver.fail)
+			synctest.Wait() // the result is there, and the supervisor waits at the gate
+			close(gate)
+			if err := <-done; !errors.Is(err, ErrNotStarted) {
+				t.Fatal(err)
+			}
+			if got, err := s.Get(context.Background(), p, row.ID); err != nil || got.State != string(Running) {
+				t.Fatal(got.State, got.EndReason.String, err)
+			}
+		})
 	}
 }
 
