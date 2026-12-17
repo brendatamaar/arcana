@@ -3,9 +3,15 @@
 Self-hosted sandboxes for AI agents, written in Go. Arcana turns a Linux Docker
 host into an authenticated REST/WebSocket service for ephemeral, isolated work.
 
-v0.3 adds workspace snapshots with restore and fork (try several approaches from
+v0.4 removes expired sandboxes on time even if Docker hangs on one of them, removes
+leftovers while it runs, ends a create after two minutes, and no longer saves an
+interrupted upload. It adds dashboard write actions, a single-node Helm chart, and
+the containerd and Firecracker drivers. Read
+[Upgrading from v0.3](#upgrading-from-v03) and [Known limits](#known-limits) first.
+
+v0.3 added workspace snapshots with restore and fork (try several approaches from
 one starting point), an MCP server (`arcana mcp`), Python and TypeScript SDKs, a
-read-only web dashboard at `/ui` with live command output, a published
+web dashboard at `/ui` with live command output, a published
 documentation site, a reference coding agent, a benchmark harness and a
 development container. v0.2 added isolated allowlist networking through a
 per-sandbox egress proxy, warm pools, workspace-ready templates (base, Python,
@@ -257,6 +263,30 @@ See the [configuration reference](docs/configuration.md) and
 Environment overrides use `ARCANA_` and `__`, for example
 `ARCANA_SERVER__LISTEN=127.0.0.1:7071`.
 
+## Upgrading from v0.3
+
+Running sandboxes, their files and all snapshots are kept. Before you restart:
+
+- Back up `data_dir`, and **pull the new proxy image into Docker**. If it is missing while
+  an allowlist sandbox runs, the server refuses to start and changes nothing.
+- Stop v0.3 completely. Only one server may use a `data_dir`.
+- Sandboxes created by v0.3 refuse uploads (`409 sandbox_outdated`); everything else works.
+- Firecracker: rebuild every image with `scripts/build-rootfs.sh`.
+- Never replace the database of a running server: it removes every sandbox that its
+  database does not know.
+
+Details are in the [changelog](CHANGELOG.md) and in [operations](docs/operations.md#upgrades).
+
+## Known limits
+
+- **A Docker outage can destroy running sandboxes**, as in v0.3: a refused connection, or
+  about 20 seconds without an answer, while Arcana works in a sandbox. Stop Arcana before
+  you restart Docker.
+- Firecracker uploads were not tested in a real VM
+  ([#10](https://github.com/brendatamaar/arcana/issues/10)).
+- containerd and Firecracker clean up leftovers only at startup.
+- The verification gate is not part of this release.
+
 ## Limits and scope
 
 - The named-volume disk quota is a polling-based soft limit; bursts can exceed it
@@ -280,7 +310,7 @@ Environment overrides use `ARCANA_` and `__`, for example
 ## Development and validation
 
 ```bash
-CGO_ENABLED=0 make build VERSION=v0.3.0
+CGO_ENABLED=0 make build VERSION=v0.4.0
 make check
 ARCANA_REQUIRE_RUNSC=1 make test-integration test-escape
 ```

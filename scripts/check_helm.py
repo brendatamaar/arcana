@@ -81,7 +81,7 @@ def main():
     for field in ("hostNetwork", "hostPID", "hostIPC"):
         check(not pod.get(field), f"{field} stays off")
     check(pod["automountServiceAccountToken"] is False, "no Kubernetes API token mounted")
-    check(container["image"] == "ghcr.io/brendatamaar/arcana:0.3.0", "image defaults to the appVersion")
+    check(container["image"] == "ghcr.io/brendatamaar/arcana:0.4.0", "image defaults to the appVersion")
 
     # Exactly two hostPaths: the data directory and the Docker socket, at the same paths inside.
     host = {v["name"]: v["hostPath"] for v in pod["volumes"] if "hostPath" in v}

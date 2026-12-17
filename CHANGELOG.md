@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [0.4.0] - not released yet
+
+One sandbox that Docker cannot remove no longer keeps the others alive, leftovers are removed while the server runs, and an interrupted upload no longer replaces a file. New: dashboard write actions, a Helm chart for one node, and the containerd and Firecracker drivers.
+
+### Upgrading from v0.3
+
+Back up `data_dir` first; a downgrade is not supported. Running sandboxes, their files and all snapshots are kept.
+
+1. **Put the new proxy image into Docker before you restart:** `docker pull ghcr.io/brendatamaar/arcana:0.4.0`, or the image in your `network.proxy_image`. Arcana does not pull it. If the image is missing while a sandbox with network mode `allowlist` runs, the server refuses to start and changes nothing. With the default tag `latest`, pull that tag: Docker keeps using the old image otherwise.
+2. **Stop v0.3 completely before you start v0.4.** Only one server may use a `data_dir`. From this version on a second one is refused, but v0.3 does not know that lock.
+3. **Sandboxes created by v0.3 refuse uploads** with `409 sandbox_outdated`. Commands, reads, downloads and deletes keep working. Create a new sandbox to upload again.
+4. **Firecracker:** rebuild every root filesystem image with `scripts/build-rootfs.sh`, or new sandboxes refuse uploads too.
+5. **Never replace the database of a running server.** With Docker, the server now removes every sandbox that its database does not know, within about a minute. Stop the server before you restore a backup.
+
+### Known limits
+
+- **A Docker outage can destroy running sandboxes.** If Docker refuses connections for a moment, or does not answer for about 20 seconds, while Arcana measures the disk usage of a sandbox (every 15 seconds) or runs a command in it, that sandbox is destroyed with reason `exec_uncertain` or `exec_deadline`. v0.3 does the same. Stop Arcana before you restart Docker, and use Docker's `live-restore`, because a restart stops the containers otherwise.
+- Firecracker uploads were not tested in a real VM ([#10](https://github.com/brendatamaar/arcana/issues/10)).
+- containerd and Firecracker clean up leftovers only at startup. The cleanup while the server runs and the two-minute limit for a create exist only with Docker.
+- The verification gate is not part of this release.
+
+### Changes
+
 - Fix: at startup, one sandbox that Docker could not destroy kept the API closed. Startup now waits at most 20 seconds for all destroys together and retries the rest in the background. With Docker, another leftover that cannot be removed at startup is logged and removed while the server runs.
 - Fix: at startup, a missing proxy image or another problem that all egress proxies share could leave running sandboxes without their proxy. Arcana now checks `network.proxy_image` before it replaces any proxy, tries each one twice, and refuses to start, without ending a sandbox, when none works or when Docker stops answering meanwhile. A proxy that fails on its own ends only its sandbox. **Upgrade note:** pull the new proxy image into Docker before you restart (docs/operations.md, docs/kubernetes.md). `arcana doctor` reports a missing image.
 - Fix: Docker deletes the network of a container that is stopped or not started yet. Arcana now checks for such a container itself and keeps the network until the container is gone.

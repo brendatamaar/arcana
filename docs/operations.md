@@ -178,6 +178,13 @@ the request is not recorded as a success.
 - An interrupted archive upload is always reported as failed, but files extracted
   before the interruption stay in the sandbox.
 
+## Docker outages
+
+**Stop Arcana before you restart Docker**, and set `live-restore` in Docker, because a
+restart stops all containers otherwise and their sandboxes end as `lost`. If Docker refuses connections or does not answer
+for about 20 seconds while Arcana measures a workspace or runs a command, Arcana cannot
+prove how that command ended and destroys the sandbox (`exec_uncertain`, `exec_deadline`).
+
 ## Upgrades
 
 Back up, replace the binary or package, then `systemctl restart arcana`. Read
@@ -199,7 +206,7 @@ your Docker removed the old image, run `docker pull <image>` (or build it) first
   sandboxes end with reason `lost`, and the server starts.
 
 Sandboxes keep the helper they were created with. When an upgrade changes how
-uploads work, as the release after 0.3.0 does, uploading into an older sandbox is
+uploads work, as 0.4.0 does, uploading into an older sandbox is
 refused with `409 sandbox_outdated`. No file in it changes, but a refused archive
 upload can leave its target directory behind, empty, if it did not exist before.
 Commands, reads, listings, deletes and downloads keep working. Create a new sandbox to upload again.
