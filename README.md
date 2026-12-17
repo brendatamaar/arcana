@@ -54,7 +54,8 @@ workspace paths, uses `docker cp`, or extracts sandbox archives. Arcana bind-mou
 its exec helper read-only; Docker manages its normal bookkeeping and init mounts.
 
 The helper reaps command descendants. If Arcana cannot prove cleanup, it destroys
-the sandbox. Startup reconciliation removes installation-owned orphan resources
+the sandbox. Startup reconciliation removes installation-owned orphan resources,
+with Docker also while the server runs,
 and fails closed on commands interrupted by a daemon crash. Healthy sandboxes
 are preserved across a normal restart by default. Non-admin keys see only their
 own sandboxes; other owners' resources are hidden with 404 responses.

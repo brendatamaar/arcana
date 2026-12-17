@@ -888,5 +888,14 @@ What is still missing in between:
 - **Built in PR B, different from the text above:** the marker is `runtime.BoundedCreator`, and it also switches `settle` on. `abandon` only records the time: both sides pass `create_timeout` to `settle` themselves. Failed writes are retried by the reaper, because there is no sweep yet. At shutdown Arcana first requests its destroys, then waits for creates, so a create that hangs does not use up the time of the destroys. One test on real Docker that holds a create past its deadline (the first half of I6) is already part of PR B.
 - **After PR B:** a create cancelled at its deadline can still leave a late container until the next start, as today. Its row is `failed`, so nobody uses it, but it holds memory and is **not** counted as capacity once the driver call has returned. PR C fixes this.
 - **INV-4 stays "not met"** until the last commit of PR C.
+- **Built in PR C, different from the text above:**
+  - Running and pending V2 destroys count as owners. The sweep leaves them alone instead of joining them.
+  - If one resource of a sandbox has unexpected labels, the whole sandbox ID is left out, not only that resource.
+  - The owner is looked up per ID, not with one read of all rows. Each ID is still read from memory first.
+  - The limits of the lists use the wall clock and live in the driver.
+  - Claims that could not be settled are retried only by the reaper, as in PR B.
+  - The metric for leftovers is fed by the audit event. The `OnOrphan` hook is gone.
+  - `Destroy` also deletes containers and networks by ID, because it shares the delete function.
+  - Step 5 of startup follows the rules of the sweep (doctor.lock, unexpected labels) for Docker only.
 
 Within each PR: the group 1 tests first, shown failing on main.
