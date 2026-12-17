@@ -542,14 +542,21 @@ func TestSweep_HealthAndOrder(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var order []string
+	full := make(chan struct{})
+	// The first removals wait for each other, so these are the ones that the pass started first.
 	driver.beforeAllow = func(id string) {
 		mu.Lock()
-		defer mu.Unlock()
 		order = append(order, id)
+		if len(order) == sweepWorkers {
+			close(full)
+		}
+		wait := full
+		mu.Unlock()
+		<-wait
 	}
 	for elapsed := time.Duration(0); elapsed <= 10*time.Minute; elapsed += 20 * time.Second {
 		if elapsed%time.Minute == 0 {
-			order = nil
+			order, full = nil, make(chan struct{})
 			good := orphan(6 + int(elapsed/time.Minute))
 			leak(t, driver, good)
 			if err := s.Sweep(ctx); err == nil || exists(t, driver, good) {
