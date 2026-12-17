@@ -82,6 +82,11 @@ func (s *Service) startDueDestroys(ctx context.Context) ([]*destroyAttempt, erro
 	for sandboxID, instance := range s.unrecordedDestroys() {
 		attempts = append(attempts, s.retryInstanceDestroy(ctx, sandboxID, instance))
 	}
+	if err == nil {
+		var settled []*destroyAttempt
+		settled, err = s.retryClaims(ctx)
+		attempts = append(attempts, settled...)
+	}
 	return attempts, err
 }
 
