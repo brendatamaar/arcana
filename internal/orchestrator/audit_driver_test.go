@@ -83,10 +83,14 @@ type faultDriver struct {
 	createHit    map[string]chan struct{}
 	destroyHit   map[string]chan struct{}
 	onDestroyPre func(ctx context.Context, id string)
+	onCreate     func(id string)
 	onExecPre    func(ctx context.Context, id string, req runtime.ExecRequest)
 	execCalls    int
 	destroyCalls map[string]int
 }
+
+// BoundedCreate opts in like the Docker driver.
+func (*faultDriver) BoundedCreate() {}
 
 func newFaultDriver() *faultDriver {
 	return &faultDriver{
@@ -140,7 +144,12 @@ func (d *faultDriver) Create(ctx context.Context, spec runtime.Spec) (runtime.In
 	if hit == nil {
 		hit = d.createHit["*"]
 	}
+	pre := d.onCreate
 	d.mu.Unlock()
+
+	if pre != nil {
+		pre(spec.SandboxID)
+	}
 
 	if hit != nil {
 		select {
@@ -164,6 +173,9 @@ func (d *faultDriver) Create(ctx context.Context, spec runtime.Spec) (runtime.In
 		case <-gate:
 			return d.Driver.Create(ctx, spec)
 		}
+	case faultDeaf:
+		<-gate
+		return d.Driver.Create(context.WithoutCancel(ctx), spec)
 	default:
 		return d.Driver.Create(ctx, spec)
 	}

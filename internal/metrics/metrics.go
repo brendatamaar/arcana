@@ -148,7 +148,7 @@ func New(database *store.Store, cfg config.Config, pool func() map[string]int, s
 		m:           m,
 		sessions:    prometheus.NewDesc("arcana_ui_sessions_active", "Unexpired dashboard sessions of unrevoked keys.", nil, nil),
 		subscribers: prometheus.NewDesc("arcana_event_subscribers", "Live event and exec output subscriptions.", []string{"stream"}, nil),
-		healthy:     prometheus.NewDesc("arcana_healthy", "0 while sandbox destroys keep failing or hanging, otherwise 1.", nil, nil),
+		healthy:     prometheus.NewDesc("arcana_healthy", "0 while sandbox destroys keep failing or hanging, or a create does not stop after its deadline, otherwise 1.", nil, nil),
 	})
 	return m
 }

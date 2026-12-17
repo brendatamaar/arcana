@@ -45,10 +45,13 @@ cancellation) is built on exec, so any driver gets it.
 
 A sandbox moves `creating` to `running`, then `destroying` to `destroyed`, or ends as `failed` or `expired`.
 Every transition is stored with a timestamp and a reason (`ttl`, `idle`, `exec_deadline`, `disk_quota`,
-`requested`, `lost`, ...), and the dashboard shows that history. Creating a sandbox reserves quota and a
+`requested`, `lost`, `create_timeout`, ...), and the dashboard shows that history. Creating a sandbox reserves quota and a
 database row first, then starts the container; if the daemon crashes between the two, startup reconciliation
 finds the labelled container, volume or network and removes or fails it. What Docker refuses to
 remove at that moment is retried (containers) or logged and removed at the next start (volumes, networks).
+
+With Docker, a create has two minutes. Then the caller gets an error and the row fails, but the create keeps
+its place in the limits until Docker has really stopped it.
 
 A background reaper destroys sandboxes past their absolute TTL or idle timeout (TTL wins), and a watchdog
 measures each volume workspace and destroys sandboxes that exceed their disk quota.

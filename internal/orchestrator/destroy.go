@@ -162,7 +162,11 @@ func (s *Service) startRowDestroy(ctx context.Context, row db.Sandbox) *destroyA
 // startInstanceDestroy destroys an instance that no row will resume. The reaper retries it until it
 // is gone, and the instance must not be used again.
 func (s *Service) startInstanceDestroy(ctx context.Context, instance runtime.Instance) *destroyAttempt {
-	now := s.clock.Now()
+	return s.startInstanceDestroyAt(ctx, s.clock.Now(), instance)
+}
+
+// startInstanceDestroyAt is startInstanceDestroy for a caller that holds ownMu and has read the clock.
+func (s *Service) startInstanceDestroyAt(ctx context.Context, now time.Time, instance runtime.Instance) *destroyAttempt {
 	s.destroys.mu.Lock()
 	defer s.destroys.mu.Unlock()
 	s.destroys.unrecorded[instance.SandboxID] = instance.ID
@@ -209,9 +213,12 @@ func (s *Service) giveUpDestroys(late func(*destroyAttempt) bool) {
 	}
 }
 
-// Healthy is false while the last destroy of any sandbox failed or is past its timeout. It says
-// nothing about liveness: restarting Arcana does not repair the runtime.
+// Healthy is false while the last destroy of any sandbox failed or is past its timeout, or while a
+// create does not stop after its deadline. It says nothing about liveness: restarting Arcana does not repair the runtime.
 func (s *Service) Healthy() bool {
+	if s.createFailure() != nil {
+		return false
+	}
 	now := s.clock.Now()
 	r := &s.destroys
 	r.mu.Lock()

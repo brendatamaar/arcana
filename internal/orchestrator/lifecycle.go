@@ -64,9 +64,10 @@ func (SystemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.New
 // Service owns persistence and runtime effects; reservations are atomic in SQLite.
 type Service struct {
 	audit       *audit.Writer
-	poolMu      sync.Mutex
-	poolFillMu  sync.Mutex
+	ownMu       sync.Mutex // guards pool and claims, so an instance can move between them in one step
+	fillGate    chan struct{}
 	pool        map[string][]runtime.Instance
+	claims      map[string]*claim
 	store       *store.Store
 	driver      runtime.Driver
 	cfg         config.Config
@@ -98,7 +99,7 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
 }
 
 // WithLogger sets where startup reports what it could not finish. Call it before Reconcile.
@@ -135,72 +136,124 @@ func (s *Service) create(ctx context.Context, principal auth.Principal, request 
 	if err != nil {
 		return db.Sandbox{}, fmt.Errorf("generating sandbox ID: %w", err)
 	}
+	d := s.startDeadline(ctx, createDeadline)
+	defer d.stop()
 	select {
 	case s.createGate <- struct{}{}:
-	case <-ctx.Done():
-		return db.Sandbox{}, ctx.Err()
+	case <-d.ctx.Done():
+		_, err = d.outcome(d.ctx.Err())
+		return db.Sandbox{}, err
 	}
 	// Restores need a fresh instance whose provenance is recorded, so they bypass the pool.
-	var pooled runtime.Instance
-	available := false
+	var c *claim
+	pooled := false
 	if plan.snapshot == "" {
-		pooled, available = s.acquirePool(plan)
+		c, pooled = s.acquirePool(plan, principal.ID)
 	}
-	if available {
-		id = pooled.SandboxID
+	if !pooled {
+		c = s.claimID(id, principal.ID)
 	}
-	plan.spec.SandboxID = id
+	plan.spec.SandboxID = c.id
 	plan.source = "cold"
-	if available {
+	if pooled {
 		plan.source = "pool"
 	}
 	if plan.snapshot != "" {
 		plan.source = "snapshot"
 	}
-	if !available {
-		if err := s.makePoolRoom(ctx); err != nil {
+	if !pooled {
+		if err := s.makePoolRoom(d, c); err != nil {
+			s.release(c)
 			<-s.createGate
+			_, err = d.outcome(err)
 			return db.Sandbox{}, err
 		}
 	}
-	row, err := s.reserve(ctx, principal, id, plan)
-	var rejected *destroyAttempt
-	if err != nil && available {
-		rejected = s.startInstanceDestroy(ctx, pooled) // before the gate opens, so it keeps counting as capacity
+	row, err := s.reserve(d.ctx, principal, c, plan)
+	if err != nil {
+		// Before the gate opens, so a refused member keeps counting as capacity.
+		reason, err := d.outcome(err)
+		rejected, settleErr := s.refuse(ctx, c, err, reason)
+		<-s.createGate
+		if rejected != nil {
+			cleanupCtx, cancel := context.WithTimeout(d.limit, recordTimeout)
+			defer cancel()
+			settleErr = rejected.wait(cleanupCtx)
+		}
+		return db.Sandbox{}, errors.Join(err, settleErr)
 	}
 	<-s.createGate
-	if err != nil {
-		if rejected != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			cleanupErr := rejected.wait(cleanupCtx)
-			cancel()
-			err = errors.Join(err, cleanupErr)
+	instance := c.instance
+	if !pooled {
+		created, err := s.runCreate(d, c, plan.spec)
+		if err != nil {
+			reason, err := d.outcome(fmt.Errorf("%w: creating instance: %w", ErrRuntime, err))
+			return db.Sandbox{}, errors.Join(err, s.failCreate(ctx, c, row, reason))
 		}
-		return db.Sandbox{}, err
-	}
-	var instance runtime.Instance
-	var createErr error
-	if available {
-		instance = pooled
-	} else {
-		instance, createErr = s.driver.Create(ctx, plan.spec)
+		instance = created.ID
+		s.setInstance(c, instance)
 	}
 	// Cancellation must not discard an already-created instance or leave a stale reservation.
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if createErr != nil {
-		_, persistErr := s.transition(finishCtx, row, CreateFailed, "create_failed", "")
-		return db.Sandbox{}, errors.Join(fmt.Errorf("%w: creating instance: %w", ErrRuntime, createErr), persistErr)
+	result, err := s.transition(finishCtx, row, Created, "", instance)
+	if err == nil {
+		s.release(c)
+		return result, nil
 	}
-	result, err := s.transition(finishCtx, row, Created, "", instance.ID)
-	if err != nil {
-		cleanupErr := s.startInstanceDestroy(ctx, runtime.Instance{ID: instance.ID, SandboxID: id}).wait(finishCtx)
-		return db.Sandbox{}, errors.Join(err, cleanupErr)
+	var attempt *destroyAttempt
+	if !s.bounded() {
+		attempt = s.releaseInstance(ctx, c)
+	} else {
+		var settled db.Sandbox
+		var settleErr error
+		settled, attempt, settleErr = s.settleAndRelease(ctx, c, "create_failed")
+		if settled.State == string(Running) {
+			return settled, nil // the write did succeed
+		}
+		err = errors.Join(err, settleErr)
 	}
-	return result, nil
+	if attempt != nil {
+		err = errors.Join(err, attempt.wait(finishCtx))
+	}
+	return db.Sandbox{}, err
 }
 
-func (s *Service) reserve(ctx context.Context, p auth.Principal, id string, plan resolved) (db.Sandbox, error) {
+// bounded reports whether the driver opts in to the create deadline and to settling failed database
+// writes. Other drivers keep the behaviour they had before.
+func (s *Service) bounded() bool {
+	_, ok := s.driver.(runtime.BoundedCreator)
+	return ok
+}
+
+// refuse ends the claim of a create that got no reservation. A commit that only reported an error
+// leaves a row, which must end first. The attempt is nil if there is no instance to destroy yet.
+func (s *Service) refuse(ctx context.Context, c *claim, cause error, reason string) (*destroyAttempt, error) {
+	if !s.bounded() || errors.Is(cause, ErrQuota) {
+		return s.releaseInstance(ctx, c), nil
+	}
+	_, attempt, err := s.settleAndRelease(ctx, c, reason)
+	return attempt, err
+}
+
+// failCreate ends a row whose create left no instance, or was abandoned.
+func (s *Service) failCreate(ctx context.Context, c *claim, row db.Sandbox, reason string) error {
+	if s.bounded() {
+		_, _, err := s.settleAndRelease(ctx, c, reason)
+		return err
+	}
+	defer s.release(c)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	_, err := s.transition(ctx, row, CreateFailed, reason, "")
+	return err
+}
+
+// reserve inserts the creating row, which counts the claim's ID from then on.
+func (s *Service) reserve(ctx context.Context, p auth.Principal, c *claim, plan resolved) (db.Sandbox, error) {
+	if err := s.admit(ctx, p, c); err != nil {
+		return db.Sandbox{}, err
+	}
 	tx, err := s.store.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return db.Sandbox{}, err
@@ -232,16 +285,17 @@ func (s *Service) reserve(ctx context.Context, p auth.Principal, id string, plan
 	labelData, _ := json.Marshal(labels)
 	networkAllow, _ := json.Marshal(plan.spec.NetworkAllow)
 	r := plan.spec.Resources
-	row, err := q.CreateSandbox(ctx, db.CreateSandboxParams{ID: id, OwnerKeyID: p.ID, Template: plan.template, Runtime: s.cfg.Runtime.Label(), State: string(Creating), Source: plan.source, Cpus: sql.NullFloat64{Float64: r.CPUs, Valid: true}, MemoryMb: sql.NullInt64{Int64: r.MemoryMB, Valid: true}, DiskMb: sql.NullInt64{Int64: r.DiskMB, Valid: true}, Pids: sql.NullInt64{Int64: r.PIDs, Valid: true}, NetworkMode: plan.spec.NetworkMode, NetworkAllow: sql.NullString{String: string(networkAllow), Valid: true}, EnvKeys: sql.NullString{String: string(envKeys), Valid: true}, Labels: sql.NullString{String: string(labelData), Valid: true}, CreatedAt: now, ExpiresAt: now.Add(time.Duration(plan.ttl) * time.Second), IdleTimeoutSeconds: plan.idle, LastActivityAt: now, FromSnapshotID: sql.NullString{String: plan.snapshot, Valid: plan.snapshot != ""}})
+	row, err := q.CreateSandbox(ctx, db.CreateSandboxParams{ID: c.id, OwnerKeyID: p.ID, Template: plan.template, Runtime: s.cfg.Runtime.Label(), State: string(Creating), Source: plan.source, Cpus: sql.NullFloat64{Float64: r.CPUs, Valid: true}, MemoryMb: sql.NullInt64{Int64: r.MemoryMB, Valid: true}, DiskMb: sql.NullInt64{Int64: r.DiskMB, Valid: true}, Pids: sql.NullInt64{Int64: r.PIDs, Valid: true}, NetworkMode: plan.spec.NetworkMode, NetworkAllow: sql.NullString{String: string(networkAllow), Valid: true}, EnvKeys: sql.NullString{String: string(envKeys), Valid: true}, Labels: sql.NullString{String: string(labelData), Valid: true}, CreatedAt: now, ExpiresAt: now.Add(time.Duration(plan.ttl) * time.Second), IdleTimeoutSeconds: plan.idle, LastActivityAt: now, FromSnapshotID: sql.NullString{String: plan.snapshot, Valid: plan.snapshot != ""}})
 	if err != nil {
 		return db.Sandbox{}, fmt.Errorf("reserving sandbox: %w", err)
 	}
-	if err = q.RecordSandboxTransition(ctx, db.RecordSandboxTransitionParams{SandboxID: id, State: string(Creating), At: now}); err != nil {
+	if err = q.RecordSandboxTransition(ctx, db.RecordSandboxTransitionParams{SandboxID: c.id, State: string(Creating), At: now}); err != nil {
 		return db.Sandbox{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return db.Sandbox{}, err
 	}
+	s.setRowCounted(c, true)
 	return row, nil
 }
 
@@ -306,6 +360,13 @@ func (s *Service) transitionWith(ctx context.Context, row db.Sandbox, event Even
 	if err = tx.Commit(); err != nil {
 		return db.Sandbox{}, err
 	}
+	s.announce(ctx, row, reason)
+	return row, nil
+}
+
+// announce publishes and audits the state that a row has just reached.
+func (s *Service) announce(ctx context.Context, row db.Sandbox, reason string) {
+	next := Phase(row.State)
 	s.events.Publish(events.SandboxState, row.OwnerKeyID, row.ID, map[string]any{"state": row.State, "reason": row.EndReason.String, "template": row.Template})
 	if terminal(next) {
 		s.events.Publish(events.SandboxEnded, row.OwnerKeyID, row.ID, map[string]any{"state": row.State, "reason": row.EndReason.String, "template": row.Template})
@@ -322,7 +383,6 @@ func (s *Service) transitionWith(ctx context.Context, row db.Sandbox, event Even
 	} else if terminal(next) {
 		s.audit.Record("sandbox.destroyed", actor, row.ID, map[string]any{"template": row.Template, "runtime": row.Runtime, "reason": reason})
 	}
-	return row, nil
 }
 
 // Get checks ownership before exposing a record or its state.

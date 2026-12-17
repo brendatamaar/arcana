@@ -111,6 +111,14 @@ type Unsupported struct{ Feature string }
 
 func (e Unsupported) Error() string { return "unsupported runtime feature: " + e.Feature }
 
+// BoundedCreator is implemented by drivers whose Create may be given up on. The orchestrator then
+// cancels a create at its deadline and returns without waiting for it. After a failed write it
+// re-reads the sandbox record before it destroys anything. Other drivers are called as before.
+type BoundedCreator interface {
+	// BoundedCreate only marks the driver.
+	BoundedCreate()
+}
+
 // Checker is implemented by drivers that can verify their own prerequisites (the endpoint is reachable,
 // binaries and images exist) for `arcana doctor` and startup, beyond the shared host checks.
 type Checker interface {

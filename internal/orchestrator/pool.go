@@ -12,22 +12,25 @@ import (
 	"github.com/brendatamaar/arcana/internal/runtime"
 )
 
-// acquirePool accepts only exact immutable creation settings. Instances are never reused.
-func (s *Service) acquirePool(plan resolved) (runtime.Instance, bool) {
+// acquirePool accepts only exact immutable creation settings. Instances are never reused. The member
+// becomes the caller's claim in the same step, so it always has an owner.
+func (s *Service) acquirePool(plan resolved, keyID string) (*claim, bool) {
 	baseline, err := resolve(s.cfg, CreateRequest{Template: plan.template})
 	if err != nil || baseline.spec.Resources != plan.spec.Resources || baseline.spec.Workdir != plan.spec.Workdir || !slices.Equal(baseline.spec.NetworkAllow, plan.spec.NetworkAllow) || baseline.spec.NetworkMode != plan.spec.NetworkMode || !maps.Equal(baseline.spec.Env, plan.spec.Env) || len(plan.spec.Labels) != 0 {
-		return runtime.Instance{}, false
+		return nil, false
 	}
-	s.poolMu.Lock()
-	defer s.poolMu.Unlock()
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
 	items := s.pool[plan.template]
 	if len(items) == 0 {
-		return runtime.Instance{}, false
+		return nil, false
 	}
 	item := items[len(items)-1]
 	s.pool[plan.template] = items[:len(items)-1]
 	defer s.publishPool(plan.template, len(items)-1)
-	return item, true
+	c := &claim{id: item.SandboxID, keyID: keyID, instance: item.ID}
+	s.claims[c.id] = c
+	return c, true
 }
 
 // publishPool announces a pool level change; the bus never blocks, so holding the pool lock is safe.
@@ -37,8 +40,8 @@ func (s *Service) publishPool(template string, available int) {
 
 // PoolAvailable returns a copy suitable for metrics collectors.
 func (s *Service) PoolAvailable() map[string]int {
-	s.poolMu.Lock()
-	defer s.poolMu.Unlock()
+	s.ownMu.Lock()
+	defer s.ownMu.Unlock()
 	out := make(map[string]int, len(s.pool))
 	for name, items := range s.pool {
 		out[name] = len(items)
@@ -48,22 +51,25 @@ func (s *Service) PoolAvailable() map[string]int {
 
 // FillPool creates at most one member per call, bounding work and runtime admission.
 func (s *Service) FillPool(ctx context.Context) error {
-	s.poolFillMu.Lock()
-	defer s.poolFillMu.Unlock()
+	select {
+	case s.fillGate <- struct{}{}:
+		defer func() { <-s.fillGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	select {
 	case s.createGate <- struct{}{}:
 		defer func() { <-s.createGate }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if s.abandonedFill() {
+		return nil // one at most: it still uses capacity and the driver
+	}
 	for _, template := range s.cfg.Templates {
-		s.poolMu.Lock()
+		s.ownMu.Lock()
 		available := len(s.pool[template.Name])
-		total := len(s.unrecordedDestroys())
-		for _, items := range s.pool {
-			total += len(items)
-		}
-		s.poolMu.Unlock()
+		s.ownMu.Unlock()
 		if available >= template.WarmPool {
 			continue
 		}
@@ -71,7 +77,7 @@ func (s *Service) FillPool(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if int(active)+total >= s.cfg.Limits.MaxSandboxes {
+		if held, _ := s.heldCapacity(nil, ""); int(active)+held >= s.cfg.Limits.MaxSandboxes {
 			return nil
 		}
 		plan, err := resolve(s.cfg, CreateRequest{Template: template.Name})
@@ -83,20 +89,40 @@ func (s *Service) FillPool(ctx context.Context) error {
 			return err
 		}
 		plan.spec.PoolTemplate = template.Name
-		createCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		instance, err := s.driver.Create(createCtx, plan.spec)
-		cancel()
+		instance, c, err := s.fillOne(ctx, plan.spec)
 		if err != nil {
 			return err
 		}
-		s.poolMu.Lock()
+		s.ownMu.Lock()
+		delete(s.claims, c.id) // the pool is the owner now
 		s.pool[template.Name] = append(s.pool[template.Name], instance)
 		level := len(s.pool[template.Name])
-		s.poolMu.Unlock()
+		s.ownMu.Unlock()
 		s.publishPool(template.Name, level)
 		return nil
 	}
 	return nil
+}
+
+// fillOne creates one member within fillDeadline. Its claim ends when the pool has taken it.
+func (s *Service) fillOne(ctx context.Context, spec runtime.Spec) (runtime.Instance, *claim, error) {
+	if !s.bounded() {
+		limited, cancel := context.WithTimeout(ctx, fillDeadline)
+		defer cancel()
+		ctx = limited
+	}
+	d := s.startDeadline(ctx, fillDeadline)
+	defer d.stop()
+	c := s.claimID(spec.SandboxID, "")
+	s.ownMu.Lock()
+	c.fill = true
+	s.ownMu.Unlock()
+	instance, err := s.runCreate(d, c, spec)
+	if err != nil {
+		s.releaseInstance(ctx, c) // an abandoned create keeps its claim
+		_, err = d.outcome(err)
+	}
+	return instance, c, err
 }
 
 func (s *Service) maintainPool(ctx context.Context, logger *slog.Logger) {
@@ -122,12 +148,16 @@ func (s *Service) maintainPool(ctx context.Context, logger *slog.Logger) {
 }
 
 func (s *Service) drainPool(ctx context.Context) error {
-	s.poolFillMu.Lock()
-	defer s.poolFillMu.Unlock()
-	s.poolMu.Lock()
+	select {
+	case s.fillGate <- struct{}{}:
+		defer func() { <-s.fillGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.ownMu.Lock()
 	members := s.pool
 	s.pool = make(map[string][]runtime.Instance)
-	s.poolMu.Unlock()
+	s.ownMu.Unlock()
 	var attempts []*destroyAttempt
 	for _, items := range members {
 		for _, instance := range items {
@@ -140,21 +170,19 @@ func (s *Service) drainPool(ctx context.Context) error {
 // makePoolRoom evicts an unused member before a cold reservation needs its slot.
 // Caller holds createGate, shared with the filler and all reservations. An evicted member never
 // returns to the pool: its destroy may still be running after a failure is reported.
-func (s *Service) makePoolRoom(ctx context.Context) error {
+func (s *Service) makePoolRoom(d *deadline, self *claim) error {
+	ctx := d.ctx
 	active, err := s.store.Queries.CountActiveSandboxes(ctx, "")
 	if err != nil {
 		return err
 	}
 	ending := s.unrecordedDestroys()
-	s.poolMu.Lock()
-	total := len(ending)
-	for _, items := range s.pool {
-		total += len(items)
-	}
+	held, _ := s.heldCapacity(self, "")
+	full := int(active)+held >= s.cfg.Limits.MaxSandboxes
+	s.ownMu.Lock()
 	var evicted runtime.Instance
 	var evictedTemplate string
 	level := 0
-	full := int(active)+total >= s.cfg.Limits.MaxSandboxes
 	if full {
 		for name, items := range s.pool {
 			if len(items) > 0 {
@@ -166,11 +194,11 @@ func (s *Service) makePoolRoom(ctx context.Context) error {
 			}
 		}
 	}
-	s.poolMu.Unlock()
+	s.ownMu.Unlock()
 	if !full {
 		return nil
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	cleanup, cancel := context.WithTimeout(d.limit, 10*time.Second)
 	defer cancel()
 	if evicted.ID != "" {
 		s.publishPool(evictedTemplate, level)
