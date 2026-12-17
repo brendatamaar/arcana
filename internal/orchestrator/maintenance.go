@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/brendatamaar/arcana/internal/auth"
+	"github.com/brendatamaar/arcana/internal/runtime"
 	"github.com/brendatamaar/arcana/internal/store/db"
 )
 
@@ -111,42 +113,110 @@ func (s *Service) recordExpiry(ctx context.Context, row db.Sandbox) (db.Sandbox,
 	return recorded, err
 }
 
-// Watch checks volume usage sequentially, bounding scan concurrency to one.
+// runtimeCheck bounds the request that tells a failed check from a runtime that does not answer.
+const runtimeCheck = 5 * time.Second
+
+// maxScans is how often one check runs du while du reports errors (exit code 1). It does so when a file
+// vanishes during the scan, which a busy build causes often. Such a sandbox must not end, but code that
+// makes du fail on purpose does it every time. After 10 seconds a check starts no more scans, because
+// other sandboxes wait for it.
+const maxScans = 5
+
+// Watch checks volume usage sequentially, bounding scan concurrency to one. If the runtime does not
+// answer, it ends this round: that says nothing about the sandboxes. It must not run twice at a time.
 func (s *Service) Watch(ctx context.Context) error {
 	if s.cfg.Workspace.Backend != "volume" {
 		return nil
 	}
-	return s.eachActive(ctx, func(row db.Sandbox) error {
-		if row.State != string(Running) {
+	answering := true
+	err := s.eachActive(ctx, func(row db.Sandbox) error {
+		if row.State != string(Running) || !answering {
 			return nil
 		}
-		argv := []string{"du", "-sb", "/workspace"}
-		timeout := int64(min(10, s.cfg.Limits.Exec.MaxTimeoutSeconds))
-		plan, err := resolveExec(s.cfg, ExecRequest{Cmd: &argv, TimeoutSeconds: &timeout})
+		result, uncertain, err := s.checkWorkspace(ctx, row)
+		if result == checkFailed {
+			result = s.failedCheck(ctx, row.ID)
+			answering = result != checkNoAnswer
+		}
+		if ctx.Err() != nil {
+			return ctx.Err() // a stopping server says nothing about the sandbox either
+		}
+		failures, reason := checkStep(s.checkFailures[row.ID], result, uncertain)
+		if s.checkFailures[row.ID] = failures; failures == 0 {
+			delete(s.checkFailures, row.ID)
+		}
 		if err != nil {
-			return err
+			s.logger.WarnContext(ctx, "disk check without a result", "sandbox_id", row.ID, "failures_in_a_row", failures, "runtime_answers", answering, "sandbox_ends", reason != "", "error", err.Error())
 		}
-		plan.maintenance = true
-		result, err := s.executePlan(ctx, auth.Principal{Admin: true}, row.ID, plan, nil, &fileIO{limit: 4096})
-		if errors.Is(err, ErrExecLimit) || errors.Is(err, ErrNotRunning) {
-			return nil
+		if reason != "" {
+			err = errors.Join(err, s.Destroy(ctx, auth.Principal{Admin: true}, row.ID, reason))
 		}
-		if err != nil {
-			return err
-		}
-		fields := strings.Fields(result.Stdout)
-		if result.ExitCode != 0 || result.Truncated || len(fields) != 2 || fields[1] != "/workspace" {
-			return fmt.Errorf("invalid workspace usage result")
-		}
-		size, err := strconv.ParseInt(fields[0], 10, 64)
-		if err != nil || size < 0 {
-			return fmt.Errorf("invalid workspace usage size")
-		}
-		if size > row.DiskMb.Int64*1024*1024 {
-			return s.Destroy(ctx, auth.Principal{Admin: true}, row.ID, "disk_quota")
-		}
-		return nil
+		return err
 	})
+	for id := range s.checkFailures { // rarely any
+		if row, rowErr := s.store.Queries.GetSandbox(ctx, id); rowErr == nil && terminal(Phase(row.State)) {
+			delete(s.checkFailures, id)
+		}
+	}
+	return err
+}
+
+// checkWorkspace measures one workspace. uncertain is the reason to end the sandbox if a check that
+// failed has to end it.
+func (s *Service) checkWorkspace(ctx context.Context, row db.Sandbox) (result checkResult, uncertain string, err error) {
+	argv := []string{"du", "-sb", "/workspace"}
+	timeout := int64(min(10, s.cfg.Limits.Exec.MaxTimeoutSeconds))
+	plan, err := resolveExec(s.cfg, ExecRequest{Cmd: &argv, TimeoutSeconds: &timeout})
+	if err != nil {
+		return checkSkipped, "", err
+	}
+	plan.maintenance = true
+	var usage ExecResult
+	began := s.clock.Now()
+	for range maxScans {
+		if usage, err = s.executePlan(ctx, auth.Principal{Admin: true}, row.ID, plan, nil, &fileIO{limit: 4096}); err != nil || usage.ExitCode != 1 || s.clock.Now().Sub(began) > 10*time.Second {
+			break
+		}
+	}
+	switch {
+	case errors.Is(err, ErrExecLimit) || errors.Is(err, ErrNotRunning):
+		return checkSkipped, "", nil
+	case errors.Is(err, ErrRuntime) && usage.TimedOut:
+		return checkFailed, "exec_deadline", err
+	case errors.Is(err, ErrRuntime):
+		return checkFailed, "exec_uncertain", err
+	case err != nil:
+		return checkSkipped, "", err // the database failed, or the server is stopping
+	}
+	fields := strings.Fields(usage.Stdout)
+	if usage.ExitCode != 0 || usage.Truncated || len(fields) != 2 || fields[1] != "/workspace" {
+		return checkFailed, "exec_uncertain", fmt.Errorf("invalid workspace usage result, exit code %d", usage.ExitCode)
+	}
+	size, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil || size < 0 {
+		return checkFailed, "exec_uncertain", errors.New("invalid workspace usage size")
+	}
+	if size > row.DiskMb.Int64*1024*1024 {
+		return checkOver, "", nil
+	}
+	return checkUnder, "", nil
+}
+
+// failedCheck asks the runtime for its instances, to find out why a check of this sandbox failed. A
+// request with real work is needed, because a daemon may answer a ping when it can do nothing else.
+func (s *Service) failedCheck(ctx context.Context, sandboxID string) checkResult {
+	ctx, cancel := context.WithTimeout(ctx, runtimeCheck)
+	defer cancel()
+	instances, err := s.driver.List(ctx)
+	if err != nil {
+		return checkNoAnswer
+	}
+	if !slices.ContainsFunc(instances, func(instance runtime.Instance) bool {
+		return instance.SandboxID == sandboxID && !instance.Stopped
+	}) {
+		return checkGone
+	}
+	return checkFailed
 }
 
 // Maintain owns the independent maintenance loops and joins them on cancellation.

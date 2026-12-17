@@ -372,3 +372,33 @@ law event_non_admin_other_denied:
   for is_pool: Bool
   for h: {U32.is_eq(pid, oid) == False{} : Bool}
   {M.can_see_event(False{}, pid, is_pool, oid) == False{} : Bool}
+
+# ==============================================================================
+# INV-5 exception: disk checks without a result (checkStep)
+# ==============================================================================
+
+# A successful check over the limit ends the sandbox at once, whatever came before.
+law check_over_limit_ends:
+  for +f: M.CheckFails
+  {M.check_end(M.check_step(f, M.ChkOver{})) == M.EndQuota{} : M.CheckEnd}
+
+# A stopped or missing instance ends the sandbox at once.
+law check_gone_ends:
+  for +f: M.CheckFails
+  {M.check_end(M.check_step(f, M.ChkGone{})) == M.EndUncertain{} : M.CheckEnd}
+
+# While the runtime does not answer, nothing changes: no end and the same count.
+law check_no_answer_changes_nothing:
+  for +f: M.CheckFails
+  {M.check_step(f, M.ChkNoAnswer{}) == M.CheckStepResult{f, M.EndNone{}} : M.CheckStepResult}
+
+# Three failures in a row end the sandbox from any count.
+law check_three_failures_end:
+  for +f: M.CheckFails
+  {M.check_end(M.check_step(M.check_next(M.check_step(M.check_next(M.check_step(f, M.ChkFailed{})), M.ChkFailed{})), M.ChkFailed{})) == M.EndUncertain{} : M.CheckEnd}
+
+# Only a successful check under the limit lowers the count.
+law check_only_success_resets:
+  for +f: M.CheckFails
+  for +r: M.CheckResult
+  {(M.fewer_fails(M.check_next(M.check_step(f, r)), f) && Bool.not(M.is_under(r))) == False{} : Bool}

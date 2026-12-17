@@ -78,3 +78,39 @@ func proxyDecision(tried int, failed map[string]error) (lost []string, err error
 	}
 	return nil, fmt.Errorf("no egress proxy could be restarted, so no sandbox was ended (%s)", strings.Join(details, "; "))
 }
+
+// maxCheckFailures is how many disk checks in a row may fail before the sandbox ends. Code in the sandbox
+// can break a check, so it must not be able to break all of them.
+const maxCheckFailures = 3
+
+// checkResult is how one disk check of a sandbox ended.
+type checkResult int
+
+const (
+	checkUnder    checkResult = iota // the workspace is within its limit
+	checkOver                        // it is over the limit
+	checkFailed                      // no usable result, although the runtime answers and the sandbox runs
+	checkNoAnswer                    // no usable result, and the runtime does not answer
+	checkGone                        // no usable result, because the instance is stopped or missing
+	checkSkipped                     // no check ran
+)
+
+// checkStep returns the failures in a row after this check and the reason to end the sandbox, if any.
+// uncertain is the reason of the check itself. Only a successful check resets the count.
+func checkStep(failures int, result checkResult, uncertain string) (next int, reason string) {
+	switch result {
+	case checkUnder:
+		return 0, ""
+	case checkOver:
+		return failures, "disk_quota"
+	case checkNoAnswer, checkSkipped:
+		return failures, ""
+	case checkGone:
+		return failures, uncertain
+	case checkFailed:
+	}
+	if failures+1 < maxCheckFailures {
+		uncertain = ""
+	}
+	return failures + 1, uncertain
+}

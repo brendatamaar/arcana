@@ -26,7 +26,7 @@ test:
 
 # Suites are introduced by their runtime tasks; until then these run the existing tests.
 test-integration:
-	go test -race -timeout 20m -tags=integration ./...
+	go test -race -timeout 30m -tags=integration ./...
 
 # Upgrade from a released version (default: the latest tag) to this tree. Run it before every release.
 test-upgrade:

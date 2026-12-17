@@ -167,6 +167,25 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 	}
 }
 
+func TestAudit_BendConformance_CheckStep(t *testing.T) {
+	results := map[string]checkResult{"under": checkUnder, "over": checkOver, "failed": checkFailed, "no_answer": checkNoAnswer, "gone": checkGone, "skipped": checkSkipped}
+	ends := map[string]string{"none": "", "quota": "disk_quota", "uncertain": "exec_uncertain"}
+	for _, r := range loadBendVectors(t, "CHECK") {
+		failures, _ := strconv.Atoi(r[0])
+		result, known := results[r[1]]
+		want, _ := strconv.Atoi(r[2])
+		end, knownEnd := ends[r[3]]
+		if !known || !knownEnd {
+			t.Fatalf("unknown vector %v", r)
+		}
+		got, reason := checkStep(failures, result, "exec_uncertain")
+		// The reference counts up to 3, because each failure from there ends the sandbox.
+		if min(got, 3) != want || reason != end {
+			t.Errorf("checkStep(%d, %s) = (%d, %q), Bend reference = (%d, %q)", failures, r[1], got, reason, want, end)
+		}
+	}
+}
+
 func TestAudit_BendConformance_ReconcileDecision(t *testing.T) {
 	actStr := map[reconcileAction]string{
 		keepInstance:      "keep",

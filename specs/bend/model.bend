@@ -489,3 +489,82 @@ def can_see_event(is_admin: Bool, principal_id: U32, is_pool_event: Bool, owner_
       True{}
     case False{}:
       Bool.not(is_pool_event) && U32.is_eq(principal_id, owner_id)
+
+# ==============================================================================
+# INV-5 exception: disk checks without a result
+# (internal/orchestrator/maintenance_core.go:checkStep)
+# ==============================================================================
+
+# Failures in a row. The third one ends the sandbox; Fails3 remains if that could not be recorded.
+type CheckFails is Data:
+  Fails0{}
+  Fails1{}
+  Fails2{}
+  Fails3{}
+
+type CheckResult is Data:
+  ChkUnder{}
+  ChkOver{}
+  ChkFailed{}
+  ChkNoAnswer{}
+  ChkGone{}
+  ChkSkipped{}
+
+type CheckEnd is Data:
+  EndNone{}
+  EndQuota{}
+  EndUncertain{}
+
+type CheckStepResult is Data:
+  CheckStepResult{next: CheckFails, end: CheckEnd}
+
+def check_step(+f: CheckFails, r: CheckResult) -> CheckStepResult:
+  match f r:
+    case _ ChkUnder{}:
+      CheckStepResult{Fails0{}, EndNone{}}
+    case _ ChkOver{}:
+      CheckStepResult{f, EndQuota{}}
+    case _ ChkNoAnswer{}:
+      CheckStepResult{f, EndNone{}}
+    case _ ChkSkipped{}:
+      CheckStepResult{f, EndNone{}}
+    case _ ChkGone{}:
+      CheckStepResult{f, EndUncertain{}}
+    case Fails0{} ChkFailed{}:
+      CheckStepResult{Fails1{}, EndNone{}}
+    case Fails1{} ChkFailed{}:
+      CheckStepResult{Fails2{}, EndNone{}}
+    case _ ChkFailed{}:
+      CheckStepResult{Fails3{}, EndUncertain{}}
+
+def check_next(r: CheckStepResult) -> CheckFails:
+  match r:
+    case CheckStepResult{n, _}:
+      n
+
+def check_end(r: CheckStepResult) -> CheckEnd:
+  match r:
+    case CheckStepResult{_, e}:
+      e
+
+def is_under(r: CheckResult) -> Bool:
+  match r:
+    case ChkUnder{}:
+      True{}
+    case _:
+      False{}
+
+def fewer_fails(a: CheckFails, b: CheckFails) -> Bool:
+  match a b:
+    case Fails0{} Fails0{}:
+      False{}
+    case Fails0{} _:
+      True{}
+    case Fails1{} Fails2{}:
+      True{}
+    case Fails1{} Fails3{}:
+      True{}
+    case Fails2{} Fails3{}:
+      True{}
+    case _ _:
+      False{}

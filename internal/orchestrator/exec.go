@@ -214,9 +214,12 @@ func (s *Service) superviseExec(ctx context.Context, p auth.Principal, row db.Sa
 				cancelDeadline = cancelTimer.Chan()
 			case destroyExecSandbox:
 				cancel()
-				cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				destroyErr := s.Destroy(cleanup, p, row.ID, effect.reason)
-				stop()
+				var destroyErr error
+				if !plan.maintenance { // a disk check without a result has its own rule, see Watch
+					cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+					destroyErr = s.Destroy(cleanup, p, row.ID, effect.reason)
+					stop()
+				}
 				if done != nil {
 					outcome = <-done
 					done = nil

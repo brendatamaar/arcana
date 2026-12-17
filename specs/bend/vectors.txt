@@ -212,3 +212,27 @@ EVENT false 1 false 2 false
 EVENT false 1 true 0 false
 EVENT true 1 false 2 true
 EVENT true 1 true 0 true
+CHECK 0 under 0 none
+CHECK 0 over 0 quota
+CHECK 0 failed 1 none
+CHECK 0 no_answer 0 none
+CHECK 0 gone 0 uncertain
+CHECK 0 skipped 0 none
+CHECK 1 under 0 none
+CHECK 1 over 1 quota
+CHECK 1 failed 2 none
+CHECK 1 no_answer 1 none
+CHECK 1 gone 1 uncertain
+CHECK 1 skipped 1 none
+CHECK 2 under 0 none
+CHECK 2 over 2 quota
+CHECK 2 failed 3 uncertain
+CHECK 2 no_answer 2 none
+CHECK 2 gone 2 uncertain
+CHECK 2 skipped 2 none
+CHECK 3 under 0 none
+CHECK 3 over 3 quota
+CHECK 3 failed 3 uncertain
+CHECK 3 no_answer 3 none
+CHECK 3 gone 3 uncertain
+CHECK 3 skipped 3 none

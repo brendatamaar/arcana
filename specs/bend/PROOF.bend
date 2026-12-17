@@ -631,3 +631,98 @@ def L.event_non_admin_never_sees_pool(pid, oid):
 def L.event_non_admin_other_denied(pid, oid, is_pool, h):
   %Equal.sym(Bool, U32.is_eq(pid, oid), False{}, h) : {(Bool.not(is_pool) && _) == False{} : Bool}
   and_false_r(Bool.not(is_pool))
+
+def L.check_over_limit_ends(f):
+  match f:
+    case M.Fails0{}:
+      {==}
+    case M.Fails1{}:
+      {==}
+    case M.Fails2{}:
+      {==}
+    case M.Fails3{}:
+      {==}
+
+def L.check_gone_ends(f):
+  match f:
+    case M.Fails0{}:
+      {==}
+    case M.Fails1{}:
+      {==}
+    case M.Fails2{}:
+      {==}
+    case M.Fails3{}:
+      {==}
+
+def L.check_no_answer_changes_nothing(f):
+  match f:
+    case M.Fails0{}:
+      {==}
+    case M.Fails1{}:
+      {==}
+    case M.Fails2{}:
+      {==}
+    case M.Fails3{}:
+      {==}
+
+def L.check_three_failures_end(f):
+  match f:
+    case M.Fails0{}:
+      {==}
+    case M.Fails1{}:
+      {==}
+    case M.Fails2{}:
+      {==}
+    case M.Fails3{}:
+      {==}
+
+def L.check_only_success_resets(f, r):
+  match f r:
+    case M.Fails0{} M.ChkUnder{}:
+      {==}
+    case M.Fails0{} M.ChkOver{}:
+      {==}
+    case M.Fails0{} M.ChkFailed{}:
+      {==}
+    case M.Fails0{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails0{} M.ChkGone{}:
+      {==}
+    case M.Fails0{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.ChkSkipped{}:
+      {==}

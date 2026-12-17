@@ -301,6 +301,63 @@ def emit_ownership() -> String:
     join(["EVENT true 1 true 0 ", bool_str(M.can_see_event(True{}, 1, True{}, 0)), "\n"]),
   ])
 
+def check_fails_str(f: M.CheckFails) -> String:
+  match f:
+    case M.Fails0{}:
+      "0"
+    case M.Fails1{}:
+      "1"
+    case M.Fails2{}:
+      "2"
+    case M.Fails3{}:
+      "3"
+
+def check_result_str(r: M.CheckResult) -> String:
+  match r:
+    case M.ChkUnder{}:
+      "under"
+    case M.ChkOver{}:
+      "over"
+    case M.ChkFailed{}:
+      "failed"
+    case M.ChkNoAnswer{}:
+      "no_answer"
+    case M.ChkGone{}:
+      "gone"
+    case M.ChkSkipped{}:
+      "skipped"
+
+def check_end_str(e: M.CheckEnd) -> String:
+  match e:
+    case M.EndNone{}:
+      "none"
+    case M.EndQuota{}:
+      "quota"
+    case M.EndUncertain{}:
+      "uncertain"
+
+def fmt_check_res(f: M.CheckFails, r: M.CheckResult, o: M.CheckStepResult) -> String:
+  match o:
+    case M.CheckStepResult{n, e}:
+      join(["CHECK ", check_fails_str(f), " ", check_result_str(r), " ", check_fails_str(n), " ", check_end_str(e), "\n"])
+
+def fmt_check_pair(+f: M.CheckFails, +r: M.CheckResult) -> String:
+  fmt_check_res(f, r, M.check_step(f, r))
+
+def emit_check_for(+f: M.CheckFails, rs: List<&1, M.CheckResult>) -> String:
+  match rs:
+    case []:
+      ""
+    case r <> rest:
+      String.append(fmt_check_pair(f, r), emit_check_for(f, rest))
+
+def emit_checks(fs: List<&1, M.CheckFails>) -> String:
+  match fs:
+    case []:
+      ""
+    case f <> rest:
+      String.append(emit_check_for(f, [M.ChkUnder{}, M.ChkOver{}, M.ChkFailed{}, M.ChkNoAnswer{}, M.ChkGone{}, M.ChkSkipped{}]), emit_checks(rest))
+
 def main() -> IO(Unit):
   out = join([
     emit_steps(all_phases()),
@@ -309,5 +366,6 @@ def main() -> IO(Unit):
     emit_expiries(all_phases()),
     emit_ips(),
     emit_ownership(),
+    emit_checks([M.Fails0{}, M.Fails1{}, M.Fails2{}, M.Fails3{}]),
   ])
   IO.write(out)
