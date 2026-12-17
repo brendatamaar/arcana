@@ -26,6 +26,6 @@ tar -xzf "$dir/$archive" -C "$dir/release" arcana
 
 image="ghcr.io/brendatamaar/arcana:${version}"
 docker pull -q "$image"
-make proxy-image
+make templates proxy-image
 ARCANA_OLD_BINARY="$dir/release/arcana" ARCANA_OLD_PROXY_IMAGE="$image" \
 	go test -tags=integration,upgrade -count=1 -timeout 50m -run '^TestUpgrade$' -v ./test/integration
