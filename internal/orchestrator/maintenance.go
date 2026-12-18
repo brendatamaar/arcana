@@ -118,8 +118,8 @@ const runtimeCheck = 5 * time.Second
 
 // maxScans is how often one check runs du while du reports errors (exit code 1). It does so when a file
 // vanishes during the scan, which a busy build causes often. Such a sandbox must not end, but code that
-// makes du fail on purpose does it every time. Once the time limit of the check has passed, it starts no
-// more scans, because other sandboxes wait for it.
+// makes du fail on purpose does it every time. All scans share the time limit of the check: each gets
+// what is left of it, because other sandboxes wait, and a longer check would also delay the next one.
 const maxScans = 5
 
 // watchState is what Watch keeps about one sandbox between rounds, in memory only.
@@ -186,13 +186,17 @@ func (s *Service) checkWorkspace(ctx context.Context, row db.Sandbox, limit int6
 	}
 	// The server's own check is not bound by limits.exec.max_timeout_seconds, which limits what callers
 	// ask for. A lower cap would end healthy sandboxes whose workspace takes longer to measure.
-	plan.timeout = limit
 	plan.maintenance = true
 	var usage ExecResult
 	began := s.clock.Now()
-	for range maxScans {
+	for scan := range maxScans {
+		left := limit - int64((took+time.Second-1)/time.Second)
+		if scan > 0 && left < 1 {
+			break // du reported errors in every scan that fitted, so the check failed
+		}
+		plan.timeout = left
 		usage, err = s.executePlan(ctx, auth.Principal{Admin: true}, row.ID, plan, nil, &fileIO{limit: 4096})
-		if took = s.clock.Now().Sub(began); err != nil || usage.ExitCode != 1 || usage.TimedOut || took > time.Duration(limit)*time.Second {
+		if took = s.clock.Now().Sub(began); err != nil || usage.ExitCode != 1 || usage.TimedOut {
 			break
 		}
 	}

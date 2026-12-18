@@ -254,6 +254,7 @@ type slowFake struct {
 	clock  *manualClock
 	needs  map[string]time.Duration // by container
 	limits []int64                  // of each check, in order
+	exit   int                      // of du when it finishes
 }
 
 func (d *slowFake) Exec(ctx context.Context, id string, request runtime.ExecRequest) (runtime.ExecSession, error) {
@@ -267,8 +268,8 @@ func (d *slowFake) Exec(ctx context.Context, id string, request runtime.ExecRequ
 		d.code, d.timedOut = 124, true
 		d.script = fake.Script{Exit: runtime.ExitInfo{ExitCode: protocol.TransportExit(124)}}
 		if need >= 0 && need <= took {
-			took, d.code, d.timedOut = need, 0, false
-			d.script = fake.Script{Stdout: []byte("1\t/workspace\n")}
+			took, d.code, d.timedOut = need, d.exit, false
+			d.script = fake.Script{Stdout: []byte("1\t/workspace\n"), Exit: runtime.ExitInfo{ExitCode: protocol.TransportExit(d.exit)}}
 		}
 		d.clock.advance(took)
 	}
@@ -335,25 +336,64 @@ func TestWatch_TimeLimits(t *testing.T) {
 		t.Run(test.need.String(), func(t *testing.T) {
 			s, driver, rows, clock := slowFixture(t, test.need)
 			var limits []int64
+			var passed []time.Time // when each good check ended
+			skipped := 0
 			for len(limits) < len(test.limits) {
 				round := driver.round(t, s)
-				if len(round) == 0 { // the sandbox waits after a slow check
-					if wait := s.diskChecks[rows[0].ID].due.Sub(clock.Now()); wait <= 0 || wait > 4*test.need {
-						t.Fatalf("skipped a check, waiting %s", wait)
-					}
+				if len(round) == 0 {
+					skipped++
 					clock.advance(time.Second)
 					continue
 				}
-				if got := s.diskChecks[rows[0].ID]; test.need > 10*time.Second && got.check.failures == 0 && got.due.Sub(clock.Now()) != 4*test.need {
-					t.Fatalf("after a check of %s the next one is due in %s", test.need, got.due.Sub(clock.Now()))
-				}
 				limits = append(limits, round...)
+				if got := s.diskChecks[rows[0].ID]; got.check.failures == 0 {
+					passed = append(passed, clock.Now())
+					if wait := got.due.Sub(clock.Now()); test.need > 10*time.Second && wait != 4*test.need || test.need <= 10*time.Second && len(s.diskChecks) != 0 {
+						t.Fatalf("after a check of %s: %+v, next one due in %s", test.need, got, wait)
+					}
+				}
 			}
 			if !slices.Equal(limits, test.limits) {
 				t.Fatalf("limits %v, want %v", limits, test.limits)
 			}
+			if (skipped > 0) != (test.need > 10*time.Second) {
+				t.Fatalf("%d rounds skipped the sandbox", skipped)
+			}
+			for i := 1; i < len(passed); i++ {
+				if between := passed[i].Sub(passed[i-1]); test.need > 10*time.Second && between < 5*test.need {
+					t.Fatalf("good checks only %s apart", between)
+				}
+			}
 			if got, err := s.store.Queries.GetSandbox(context.Background(), rows[0].ID); err != nil || got.State != string(Running) {
 				t.Fatalf("%s %s %v", got.State, got.EndReason.String, err)
+			}
+		})
+	}
+}
+
+// Repeated scans share the time limit of their check, so they cannot make it longer.
+func TestWatch_ScansShareTheLimit(t *testing.T) {
+	for _, test := range []struct {
+		scan   time.Duration
+		limits []int64
+	}{
+		{4 * time.Second, []int64{10, 6, 2}},    // the third times out
+		{3 * time.Second, []int64{10, 7, 4, 1}}, // and so does the fourth here
+		{2 * time.Second, []int64{10, 8, 6, 4, 2}},
+		{3500 * time.Millisecond, []int64{10, 6, 3}}, // a started second counts
+	} {
+		t.Run(test.scan.String(), func(t *testing.T) {
+			s, slow, rows, clock := slowFixture(t, test.scan)
+			slow.exit = 1 // du reports errors, as when files vanish
+			began := clock.Now()
+			if limits := slow.round(t, s); !slices.Equal(limits, test.limits) {
+				t.Fatalf("scans with limits %v, want %v", limits, test.limits)
+			}
+			if took := clock.Now().Sub(began); took > 10*time.Second {
+				t.Fatal("the check took", took)
+			}
+			if got := s.diskChecks[rows[0].ID].check; got.failures != 1 {
+				t.Fatalf("%+v", got)
 			}
 		})
 	}
