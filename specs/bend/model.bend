@@ -124,6 +124,7 @@ type ExecState is Data:
   ExecAwaitCancel{}
   ExecAwaitCommand{}
   ExecCompleted{}
+  ExecNotStarted{}
   ExecFailed{reason: ExecFailReason}
 
 type ExecInput is Data:
@@ -131,6 +132,7 @@ type ExecInput is Data:
   InCancellationCompleted{}
   InClientCancelled{}
   InHelperFailed{}
+  InNeverStarted{}
   InHardDeadline{}
 
 type ExecCmd is Data:
@@ -138,6 +140,7 @@ type ExecCmd is Data:
   CmdCancelAndSchedule{}
   CmdDestroy{reason: ExecFailReason}
   CmdPersist{}
+  CmdClose{}
 
 type ExecStepResult is Data:
   ExecStepResult{next: ExecState, cmd: ExecCmd}
@@ -145,6 +148,8 @@ type ExecStepResult is Data:
 def exec_is_terminal(s: ExecState) -> Bool:
   match s:
     case ExecCompleted{}:
+      True{}
+    case ExecNotStarted{}:
       True{}
     case ExecFailed{_}:
       True{}
@@ -169,10 +174,14 @@ def exec_step(+s: ExecState, i: ExecInput) -> ExecStepResult:
   match s i:
     case ExecCompleted{} _:
       ExecStepResult{ExecCompleted{}, CmdNone{}}
+    case ExecNotStarted{} _:
+      ExecStepResult{ExecNotStarted{}, CmdNone{}}
     case ExecFailed{r} _:
       ExecStepResult{ExecFailed{r}, CmdNone{}}
     case _ InHelperFailed{}:
       ExecStepResult{ExecFailed{FailUncertain{}}, CmdDestroy{FailUncertain{}}}
+    case _ InNeverStarted{}:
+      ExecStepResult{ExecNotStarted{}, CmdClose{}}
     case _ InHardDeadline{}:
       ExecStepResult{ExecFailed{FailDeadline{}}, CmdDestroy{FailDeadline{}}}
     case ExecRunning{} InCommandCompleted{}:
@@ -489,3 +498,165 @@ def can_see_event(is_admin: Bool, principal_id: U32, is_pool_event: Bool, owner_
       True{}
     case False{}:
       Bool.not(is_pool_event) && U32.is_eq(principal_id, owner_id)
+
+# ==============================================================================
+# INV-5 exception: disk checks without a result
+# (internal/orchestrator/maintenance_core.go:checkStep)
+# ==============================================================================
+
+# Failures in a row. Fails3 stands for three or more: from there each failure ends the sandbox,
+# unless it is a timeout below the last time limit.
+type CheckFails is Data:
+  Fails0{}
+  Fails1{}
+  Fails2{}
+  Fails3{}
+
+# The time limit of the next check: 10, 30 or 60 seconds. It only goes up.
+type CheckLimit is Data:
+  Limit10{}
+  Limit30{}
+  Limit60{}
+
+type CheckResult is Data:
+  ChkUnder{}
+  ChkOver{}
+  ChkFailed{}
+  ChkTimedOut{}
+  ChkNoAnswer{}
+  ChkGone{}
+  ChkSkipped{}
+
+# EndFailed is disk_check_failed. EndGone keeps the reason of the check whose instance is gone.
+type CheckEnd is Data:
+  EndNone{}
+  EndQuota{}
+  EndFailed{}
+  EndGone{}
+
+type CheckStepResult is Data:
+  CheckStepResult{fails: CheckFails, limit: CheckLimit, end: CheckEnd}
+
+def fails_up(f: CheckFails) -> CheckFails:
+  match f:
+    case Fails0{}:
+      Fails1{}
+    case Fails1{}:
+      Fails2{}
+    case _:
+      Fails3{}
+
+def check_step(+f: CheckFails, +l: CheckLimit, r: CheckResult) -> CheckStepResult:
+  match f l r:
+    case _ _ ChkUnder{}:
+      CheckStepResult{Fails0{}, l, EndNone{}}
+    case _ _ ChkOver{}:
+      CheckStepResult{f, l, EndQuota{}}
+    case _ _ ChkNoAnswer{}:
+      CheckStepResult{f, l, EndNone{}}
+    case _ _ ChkSkipped{}:
+      CheckStepResult{f, l, EndNone{}}
+    case _ _ ChkGone{}:
+      CheckStepResult{f, l, EndGone{}}
+    case Fails0{} _ ChkFailed{}:
+      CheckStepResult{Fails1{}, l, EndNone{}}
+    case Fails1{} _ ChkFailed{}:
+      CheckStepResult{Fails2{}, l, EndNone{}}
+    case _ _ ChkFailed{}:
+      CheckStepResult{Fails3{}, l, EndFailed{}}
+    case _ Limit10{} ChkTimedOut{}:
+      CheckStepResult{fails_up(f), Limit30{}, EndNone{}}
+    case _ Limit30{} ChkTimedOut{}:
+      CheckStepResult{fails_up(f), Limit60{}, EndNone{}}
+    case _ _ ChkTimedOut{}:
+      CheckStepResult{fails_up(f), Limit60{}, EndFailed{}}
+
+def check_fails(r: CheckStepResult) -> CheckFails:
+  match r:
+    case CheckStepResult{f, _, _}:
+      f
+
+def check_limit(r: CheckStepResult) -> CheckLimit:
+  match r:
+    case CheckStepResult{_, l, _}:
+      l
+
+def check_end(r: CheckStepResult) -> CheckEnd:
+  match r:
+    case CheckStepResult{_, _, e}:
+      e
+
+# The next check, after the state that r left.
+def check_then(r: CheckStepResult, x: CheckResult) -> CheckStepResult:
+  match r:
+    case CheckStepResult{f, l, _}:
+      check_step(f, l, x)
+
+def ends(r: CheckStepResult) -> Bool:
+  match r:
+    case CheckStepResult{_, _, EndNone{}}:
+      False{}
+    case _:
+      True{}
+
+def is_under(r: CheckResult) -> Bool:
+  match r:
+    case ChkUnder{}:
+      True{}
+    case _:
+      False{}
+
+def fewer_fails(a: CheckFails, b: CheckFails) -> Bool:
+  match a b:
+    case Fails0{} Fails0{}:
+      False{}
+    case Fails0{} _:
+      True{}
+    case Fails1{} Fails2{}:
+      True{}
+    case Fails1{} Fails3{}:
+      True{}
+    case Fails2{} Fails3{}:
+      True{}
+    case _ _:
+      False{}
+
+def lower_limit(a: CheckLimit, b: CheckLimit) -> Bool:
+  match a b:
+    case Limit10{} Limit30{}:
+      True{}
+    case Limit10{} Limit60{}:
+      True{}
+    case Limit30{} Limit60{}:
+      True{}
+    case _ _:
+      False{}
+
+# A check without a result while the runtime answers and the sandbox runs.
+type FailKind is Data:
+  KindFailed{}
+  KindTimedOut{}
+
+def fail_result(k: FailKind) -> CheckResult:
+  match k:
+    case KindFailed{}:
+      ChkFailed{}
+    case KindTimedOut{}:
+      ChkTimedOut{}
+
+# Whether r or the checks after it end the sandbox.
+def ends_then1(+r: CheckStepResult, +e: FailKind) -> Bool:
+  ends(r) || ends(check_then(r, fail_result(e)))
+
+def ends_then2(+r: CheckStepResult, +d: FailKind, +e: FailKind) -> Bool:
+  ends(r) || ends_then1(check_then(r, fail_result(d)), e)
+
+def ends_then3(+r: CheckStepResult, +c: FailKind, +d: FailKind, +e: FailKind) -> Bool:
+  ends(r) || ends_then2(check_then(r, fail_result(c)), d, e)
+
+def ends_then4(+r: CheckStepResult, +b: FailKind, +c: FailKind, +d: FailKind, +e: FailKind) -> Bool:
+  ends(r) || ends_then3(check_then(r, fail_result(b)), c, d, e)
+
+# Whether five such checks in a row, from any state, end the sandbox.
+def ends_within_five(+f: CheckFails, +l: CheckLimit, +a: FailKind, +b: FailKind, +c: FailKind, +d: FailKind, +e: FailKind) -> Bool:
+  ends_then4(check_step(f, l, fail_result(a)), b, c, d, e)

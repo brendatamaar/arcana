@@ -38,7 +38,11 @@ import (
 // it, so the daemon itself is never paused.
 type dockerProxy struct {
 	host string
-	hook atomic.Pointer[func(w http.ResponseWriter, r *http.Request, path string) bool]
+	// refuse makes new connections fail with "connection refused" and ends idle ones. With cut it also ends
+	// those in use, like a daemon that stops. accept undoes it.
+	refuse func(cut bool)
+	accept func()
+	hook   atomic.Pointer[func(w http.ResponseWriter, r *http.Request, path string) bool]
 
 	mu     sync.Mutex
 	inside int       // requests that Docker is answering
@@ -69,8 +73,13 @@ func newDockerProxy(t *testing.T) *dockerProxy {
 	t.Helper()
 	target := &url.URL{Scheme: "http", Host: "docker"}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	var connections sync.Map
 	proxy.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
+		connection, err := (&net.Dialer{}).DialContext(ctx, "unix", "/var/run/docker.sock")
+		if err == nil {
+			connections.Store(connection, true)
+		}
+		return connection, err
 	}}
 	proxy.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	result := &dockerProxy{}
@@ -94,6 +103,33 @@ func newDockerProxy(t *testing.T) *dockerProxy {
 	server.Start()
 	t.Cleanup(server.Close)
 	result.host = "unix://" + socket
+	result.refuse = func(cut bool) {
+		// A socket file that nobody listens on refuses connections. It replaces the real one in one step.
+		dead, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket + ".dead", Net: "unix"})
+		if err == nil {
+			dead.SetUnlinkOnClose(false)
+			err = errors.Join(dead.Close(), os.Link(socket, socket+".live"), os.Rename(socket+".dead", socket))
+		}
+		if err != nil {
+			t.Error("refusing connections:", err)
+		}
+		if !cut {
+			server.Config.SetKeepAlivesEnabled(false) // ends idle connections only
+			return
+		}
+		go server.CloseClientConnections() // it waits for the request that this may run in
+		connections.Range(func(connection, _ any) bool {
+			_ = connection.(net.Conn).Close()
+			connections.Delete(connection)
+			return true
+		})
+	}
+	result.accept = func() {
+		server.Config.SetKeepAlivesEnabled(true)
+		if err := os.Rename(socket+".live", socket); err != nil {
+			t.Error("accepting connections:", err)
+		}
+	}
 	return result
 }
 

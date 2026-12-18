@@ -26,6 +26,8 @@ export function describeReason(reason: string | null | undefined): string {
       return "a command exceeded its deadline";
     case "disk_quota":
       return "exceeded its disk quota";
+    case "disk_check_failed":
+      return "its disk use could not be measured";
     case "requested":
       return "destroyed on request";
     case "lost":

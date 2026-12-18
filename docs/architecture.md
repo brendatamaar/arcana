@@ -44,7 +44,7 @@ cancellation) is built on exec, so any driver gets it.
 ## Life of a sandbox
 
 A sandbox moves `creating` to `running`, then `destroying` to `destroyed`, or ends as `failed` or `expired`.
-Every transition is stored with a timestamp and a reason (`ttl`, `idle`, `exec_deadline`, `disk_quota`,
+Every transition is stored with a timestamp and a reason (`ttl`, `idle`, `exec_deadline`, `disk_quota`, `disk_check_failed`,
 `requested`, `lost`, `create_timeout`, ...), and the dashboard shows that history. Creating a sandbox reserves quota and a
 database row first, then starts the container; if the daemon crashes between the two, startup reconciliation
 finds the labelled container, volume or network and removes or fails it. With

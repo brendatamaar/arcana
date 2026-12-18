@@ -1,4 +1,4 @@
-//go:build linux && integration && upgrade
+//go:build linux && integration
 
 package integration
 
@@ -30,6 +30,8 @@ type serverProcess struct {
 	key              string
 	cmd              *exec.Cmd
 	log              func() string
+	binary           string       // set by outageServer, like exited
+	exited           <-chan error // the result of the process that outageServer started
 }
 
 // newServerProcess writes the configuration. extra is added to it and must not repeat a section.

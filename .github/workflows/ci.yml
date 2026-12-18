@@ -127,7 +127,7 @@ jobs:
           args: release --snapshot --clean
   security:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       ARCANA_REQUIRE_RUNSC: "1"
     steps:
