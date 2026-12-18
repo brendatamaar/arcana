@@ -185,7 +185,8 @@ restart stops all containers otherwise and their sandboxes end as `lost`.
 
 If Docker refuses connections or does not answer while the containers keep running:
 
-- Idle sandboxes are kept. The disk check of Arcana fails and is repeated later.
+- Idle sandboxes are kept. The disk check of Arcana fails and is repeated later; failures
+  while Docker does not answer do not count.
 - A command or file transfer that is requested now gets `503 runtime_unavailable`. It did
   not run, and the sandbox is kept, so you can repeat it.
 - Only a command or file transfer that was running when Docker stopped answering can still

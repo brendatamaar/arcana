@@ -284,8 +284,11 @@ Details are in the [changelog](CHANGELOG.md) and in [operations](docs/operations
   idle ones are kept. Stop Arcana before you restart Docker, and set `live-restore` in
   Docker, because a restart stops all containers otherwise
   ([operations](docs/operations.md#docker-outages)).
-- A workspace that `du` cannot measure in 10 seconds, three checks in a row, ends its
-  sandbox.
+- A workspace that cannot be measured ends its sandbox with reason `disk_check_failed`:
+  a directory without read permission after 3 checks, or more files than `du` reads in
+  60 seconds (about 2 million). Keep `/workspace` readable (`chmod -R u+rwX /workspace`)
+  or use `workspace.backend: tmpfs`
+  ([configuration](docs/configuration.md#workspace)).
 - Firecracker uploads were not tested in a real VM
   ([#10](https://github.com/brendatamaar/arcana/issues/10)).
 - containerd and Firecracker clean up leftovers only at startup.
