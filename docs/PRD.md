@@ -407,7 +407,7 @@ Reference host: Linux, 4 vCPU, 8 GB RAM, SSD, Docker with `runsc`, `base` templa
 | `cmd/envd` | In-sandbox gRPC daemon for the Firecracker driver (stretch, ADR 0006) |
 | `internal/sbxexec` | Exec controller and file utilities shared by `sbx-exec` and `envd` (stdlib only) |
 | `internal/envd` | The `envd` gRPC server, transports and generated `envdpb` API |
-| `internal/runtime/firecracker` | Firecracker microVM driver (stretch, ADR 0007; not yet run on KVM, not wired into `serve`) |
+| `internal/runtime/firecracker` | Firecracker microVM driver (stretch, ADR 0007; experimental, selectable with `runtime.driver: firecracker`, not yet run on KVM) |
 | `cmd/arcana-init` | PID 1 inside Firecracker guests: mounts, limits, starts `envd` |
 | `internal/runtime/containerd` | containerd driver with the runsc shim (stretch, ADR 0009), with optional allowlist networking on CNI (ADR 0010); verified on a real containerd nested in a container |
 | `internal/config` | Load, default, validate, env-override configuration |

@@ -94,7 +94,7 @@ none of them should be read as evidence that runc is safe against hostile code.
 | What stands between sandbox code and the host kernel | Namespaces, capabilities, seccomp; the code's system calls reach the host kernel | A user-space kernel (the Sentry) handles system calls and talks to the host through a much smaller interface | Hardware virtualization: the code runs in a guest with its own kernel |
 | A guest or kernel bug yields | Host kernel compromise | A Sentry compromise, which is then confined by the Sentry's own sandbox | A VMM or KVM escape, confined by the jailer |
 | Needs | Docker | Docker with runsc installed | `/dev/kvm`, a Firecracker kernel and rootfs, root for the jailer |
-| In Arcana today | Opt-in (`allow_insecure_runtime`), development and CI only | Default | A driver exists; not wired into `arcana serve`; unverified on KVM |
+| In Arcana today | Opt-in (`allow_insecure_runtime`), development and CI only | Default | Experimental driver, selectable with `runtime.driver: firecracker`; unverified on KVM |
 
 This table states the design of each layer, not a measured result. The Firecracker column describes
 what the driver is built to do, and none of it has been observed.

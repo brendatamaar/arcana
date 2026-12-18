@@ -2,9 +2,9 @@
 
 ## [Unreleased]
 
-## [0.4.0] - not released yet
+## [0.4.0] - 2026-12-18
 
-One sandbox that Docker cannot remove no longer keeps the others alive, leftovers are removed while the server runs, and an interrupted upload no longer replaces a file. New: dashboard write actions, a Helm chart for one node, and the containerd and Firecracker drivers.
+One sandbox that Docker cannot remove no longer keeps the others alive, leftovers are removed while the server runs, and an interrupted upload no longer replaces a file. New: dashboard write actions, a Helm chart for one node, and experimental containerd and Firecracker drivers.
 
 ### Upgrading from v0.3
 
@@ -20,8 +20,8 @@ Back up `data_dir` first; a downgrade is not supported. Running sandboxes, their
 
 - **A Docker outage can end a sandbox in which something was running.** Only a command or file transfer that was running when Docker stopped answering can still end its sandbox (`exec_uncertain` or `exec_deadline`), because its result is unknown. Idle sandboxes are kept, and a request made during the outage gets `503 runtime_unavailable` without running. Still, stop Arcana before you restart Docker, and use Docker's `live-restore`, because a restart stops the containers otherwise.
 - **A workspace that cannot be measured ends its sandbox, with reason `disk_check_failed`.** A directory in `/workspace` without read permission ends it after 3 disk checks. A check that runs out of time only gives the next one more time (10 seconds, then 30, then 60); the sandbox ends only if `du` needs more than 60 seconds, about 2 million files in a test. To avoid it, keep `/workspace` readable by the sandbox user (`chmod -R u+rwX /workspace`), put data that must stay unreadable outside it, keep fewer files, or use `workspace.backend: tmpfs`, which has a hard limit and needs no check. A sandbox that takes long to measure is checked less often (it waits four times as long as its last check took), so it can stay over its disk limit longer before it ends.
-- Firecracker uploads were not tested in a real VM ([#10](https://github.com/brendatamaar/arcana/issues/10)).
-- containerd and Firecracker clean up leftovers only at startup. The cleanup while the server runs and the two-minute limit for a create exist only with Docker.
+- The containerd and Firecracker drivers are experimental. The Firecracker driver has never run in a real VM ([#10](https://github.com/brendatamaar/arcana/issues/10)).
+- The experimental containerd and Firecracker drivers clean up leftovers only at startup. The cleanup while the server runs and the two-minute limit for a create exist only with Docker.
 - The verification gate is not part of this release.
 
 ### Changes
@@ -60,7 +60,7 @@ Back up `data_dir` first; a downgrade is not supported. Running sandboxes, their
 
 - Add a Helm chart (`deploy/helm/arcana`, `make helm-check`, docs/kubernetes.md) that runs Arcana as one Deployment pinned to one node and drives that node's Docker Engine. It is root-equivalent on the node, needs Docker Engine and gVisor on that node, mounts its data directory by `hostPath` at the same path, and has never been installed on a real cluster (it is linted, rendered, schema-validated and asserted on, not run).
 
-- Add a containerd driver (`internal/runtime/containerd`, ADR 0009) that runs sandboxes directly on containerd with the runsc shim and the same hardening as the Docker driver, written as OCI spec edits that a test asserts. It supports network mode `none` and tmpfs workspaces only, is not wired into `arcana serve`, and has **not been run against a real containerd**. New dependency (owner-approved): the containerd v2 client.
+- Add a containerd driver (`internal/runtime/containerd`, ADR 0009) that runs sandboxes directly on containerd with the runsc shim and the same hardening as the Docker driver, written as OCI spec edits that a test asserts. It supports network mode `none` and tmpfs workspaces only. It is selectable with `runtime.driver: containerd` (see below), and was later verified against a real containerd. New dependency (owner-approved): the containerd v2 client.
 
 - **Dashboard write actions (T4.4, ADR 0008).** The dashboard can now create sandboxes from a template, keep them alive, snapshot and destroy them, fork and delete snapshots, and, for admin keys, create and revoke API keys and browse the audit log. Cookie sessions now authorize writes only with a matching `Origin` and the session's CSRF token (`X-CSRF-Token`, returned by `POST /v1/sessions` and the new `GET /v1/sessions/current`, which also reports `admin`); key management also needs the admin key typed again (`X-Arcana-Reauth`). Escape tests ESC-25 to ESC-27 were added.
 - **Security fix:** a session cookie could reach the WebSocket exec stream and the file read endpoints from a same-origin request, because they are `GET`s. Cookies now reach only an allowlist of the dashboard's routes; exec, the exec stream, files and archives need an API key. Cross-site pages were never able to use this (`SameSite=Strict`, Origin checks).
@@ -68,7 +68,7 @@ Back up `data_dir` first; a downgrade is not supported. Running sandboxes, their
 
 - Add a runtime comparison (docs/runtime-comparison.md): `arcana bench` on runc and runsc, twice each in opposite order on a loaded 2 vCPU host, with raw results under `docs/benchmarks/runtime-comparison/`, and the escape suite run on runc through the new comparison-only `ARCANA_ESCAPE_RUNTIME=runc` (default and CI unchanged). It passes on runc too, because the suite tests Arcana's hardening, not kernel exploits. No Firecracker numbers: no KVM host was available.
 
-- Add a Firecracker microVM driver (`internal/runtime/firecracker`, ADR 0007), the guest init `cmd/arcana-init` and `scripts/build-rootfs.sh`. Each sandbox is a VM with a read-only rootfs and its own workspace disk, reached through `envd` over vsock; the VMM runs under the jailer by default. It supports network mode `none` only, has no memory snapshots, is **not wired into `arcana serve`** and has **not been run on a real KVM host** (tests use a fake VMM with a real `envd`; the real-VM test skips without `/dev/kvm`).
+- Add a Firecracker microVM driver (`internal/runtime/firecracker`, ADR 0007), the guest init `cmd/arcana-init` and `scripts/build-rootfs.sh`. Each sandbox is a VM with a read-only rootfs and its own workspace disk, reached through `envd` over vsock; the VMM runs under the jailer by default. It supports network mode `none` only, has no memory snapshots, is selectable with `runtime.driver: firecracker` (see below) and has **not been run on a real KVM host** (tests use a fake VMM with a real `envd`; the real-VM test skips without `/dev/kvm`).
 
 - Add `envd`, an in-sandbox gRPC daemon (`cmd/envd`, `make envd`, ADR 0006) for the planned Firecracker driver: streaming exec with stdin, TTY and resize, cancellation and a `Signal` RPC, and file read/write/list/remove/mkdir, over a private Unix socket or host-only vsock. It runs every command under the existing `sbx-exec` controller, so process trees (including `setsid` descendants) are still reaped and completion is still proven. Nothing in Arcana uses it yet. The helper's code moved to `internal/sbxexec`; `sbx-exec` behaves the same, its embedded binaries were rebuilt, and its `write` now removes its temporary file on SIGTERM. New dependencies (owner-approved): gRPC, protobuf, `golang.org/x/sys`, and protocompile as a code-generation tool.
 

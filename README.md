@@ -6,7 +6,7 @@ host into an authenticated REST/WebSocket service for ephemeral, isolated work.
 v0.4 removes expired sandboxes on time even if Docker hangs on one of them, removes
 leftovers while it runs, ends a create after two minutes, and no longer saves an
 interrupted upload. It adds dashboard write actions, a single-node Helm chart, and
-the containerd and Firecracker drivers. Read
+experimental containerd and Firecracker drivers. Read
 [Upgrading from v0.3](#upgrading-from-v03) and [Known limits](#known-limits) first.
 
 v0.3 added workspace snapshots with restore and fork (try several approaches from
@@ -289,9 +289,9 @@ Details are in the [changelog](CHANGELOG.md) and in [operations](docs/operations
   60 seconds (about 2 million). Keep `/workspace` readable (`chmod -R u+rwX /workspace`)
   or use `workspace.backend: tmpfs`
   ([configuration](docs/configuration.md#workspace)).
-- Firecracker uploads were not tested in a real VM
-  ([#10](https://github.com/brendatamaar/arcana/issues/10)).
-- containerd and Firecracker clean up leftovers only at startup.
+- The containerd and Firecracker drivers are experimental. The Firecracker driver has
+  never run in a real VM ([#10](https://github.com/brendatamaar/arcana/issues/10)).
+- The experimental containerd and Firecracker drivers clean up leftovers only at startup.
 - The verification gate is not part of this release.
 
 ## Limits and scope
