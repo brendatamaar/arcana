@@ -189,12 +189,13 @@ func (s *Service) checkWorkspace(ctx context.Context, row db.Sandbox, limit int6
 	plan.maintenance = true
 	var usage ExecResult
 	began := s.clock.Now()
+	scans := 0
 	for scan := range maxScans {
 		left := limit - int64((took+time.Second-1)/time.Second)
 		if scan > 0 && left < 1 {
 			break // du reported errors in every scan that fitted, so the check failed
 		}
-		plan.timeout = left
+		plan.timeout, scans = left, scan+1
 		usage, err = s.executePlan(ctx, auth.Principal{Admin: true}, row.ID, plan, nil, &fileIO{limit: 4096})
 		if took = s.clock.Now().Sub(began); err != nil || usage.ExitCode != 1 || usage.TimedOut {
 			break
@@ -203,6 +204,10 @@ func (s *Service) checkWorkspace(ctx context.Context, row db.Sandbox, limit int6
 	switch {
 	case errors.Is(err, ErrExecLimit) || errors.Is(err, ErrNotRunning):
 		return checkSkipped, "", took, nil
+	case usage.TimedOut && scans > 1 && (err == nil || errors.Is(err, ErrRuntime)):
+		// The first scan ended within the limit, so du can measure this workspace in time: a repeated scan
+		// that got only the rest of the limit is an ordinary failure and gives no reason for more time.
+		return checkFailed, "exec_deadline", took, errors.Join(errors.New("du reported errors, and a repeated scan did not finish in the time left"), err)
 	case usage.TimedOut && (err == nil || errors.Is(err, ErrRuntime)):
 		if err == nil {
 			err = fmt.Errorf("the disk check did not finish within %d seconds", limit)

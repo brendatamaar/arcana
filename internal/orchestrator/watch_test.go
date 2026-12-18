@@ -392,7 +392,9 @@ func TestWatch_ScansShareTheLimit(t *testing.T) {
 			if took := clock.Now().Sub(began); took > 10*time.Second {
 				t.Fatal("the check took", took)
 			}
-			if got := s.diskChecks[rows[0].ID].check; got.failures != 1 {
+			// A repeated scan that runs out of the rest of the time is an ordinary failure: it neither
+			// raises the limit nor ends the sandbox at the last one.
+			if got := s.diskChecks[rows[0].ID].check; got != (diskCheck{failures: 1}) {
 				t.Fatalf("%+v", got)
 			}
 		})
@@ -465,4 +467,18 @@ func TestCheckStep_MixedFailuresEnd(t *testing.T) {
 		}
 	}
 	walk(diskCheck{}, 0, 0, nil)
+}
+
+// At the last limit, a workspace whose first scan reports errors is not ended by its shorter second scan.
+func TestWatch_RepeatedScanAtTheLastLimit(t *testing.T) {
+	s, slow, rows, _ := slowFixture(t, 35*time.Second)
+	slow.exit = 1
+	s.diskChecks[rows[0].ID] = watchState{check: diskCheck{limit: len(checkLimits) - 1}}
+	if limits := slow.round(t, s); !slices.Equal(limits, []int64{60, 25}) {
+		t.Fatal(limits)
+	}
+	got, err := s.store.Queries.GetSandbox(context.Background(), rows[0].ID)
+	if err != nil || got.State != string(Running) || s.diskChecks[rows[0].ID].check != (diskCheck{failures: 1, limit: len(checkLimits) - 1}) {
+		t.Fatalf("%s %q %+v %v", got.State, got.EndReason.String, s.diskChecks[rows[0].ID], err)
+	}
 }
