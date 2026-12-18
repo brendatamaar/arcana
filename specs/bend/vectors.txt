@@ -38,36 +38,49 @@ EXEC running command_completed completed persist
 EXEC running cancellation_completed running none
 EXEC running client_cancelled cancelling cancel_and_schedule
 EXEC running helper_failed failed_uncertain destroy_uncertain
+EXEC running never_started not_started close
 EXEC running hard_deadline failed_deadline destroy_deadline
 EXEC cancelling command_completed await_cancel none
 EXEC cancelling cancellation_completed await_command none
 EXEC cancelling client_cancelled cancelling none
 EXEC cancelling helper_failed failed_uncertain destroy_uncertain
+EXEC cancelling never_started not_started close
 EXEC cancelling hard_deadline failed_deadline destroy_deadline
 EXEC await_cancel command_completed await_cancel none
 EXEC await_cancel cancellation_completed completed persist
 EXEC await_cancel client_cancelled await_cancel none
 EXEC await_cancel helper_failed failed_uncertain destroy_uncertain
+EXEC await_cancel never_started not_started close
 EXEC await_cancel hard_deadline failed_deadline destroy_deadline
 EXEC await_command command_completed completed persist
 EXEC await_command cancellation_completed await_command none
 EXEC await_command client_cancelled await_command none
 EXEC await_command helper_failed failed_uncertain destroy_uncertain
+EXEC await_command never_started not_started close
 EXEC await_command hard_deadline failed_deadline destroy_deadline
 EXEC completed command_completed completed none
 EXEC completed cancellation_completed completed none
 EXEC completed client_cancelled completed none
 EXEC completed helper_failed completed none
+EXEC completed never_started completed none
 EXEC completed hard_deadline completed none
+EXEC not_started command_completed not_started none
+EXEC not_started cancellation_completed not_started none
+EXEC not_started client_cancelled not_started none
+EXEC not_started helper_failed not_started none
+EXEC not_started never_started not_started none
+EXEC not_started hard_deadline not_started none
 EXEC failed_uncertain command_completed failed_uncertain none
 EXEC failed_uncertain cancellation_completed failed_uncertain none
 EXEC failed_uncertain client_cancelled failed_uncertain none
 EXEC failed_uncertain helper_failed failed_uncertain none
+EXEC failed_uncertain never_started failed_uncertain none
 EXEC failed_uncertain hard_deadline failed_uncertain none
 EXEC failed_deadline command_completed failed_deadline none
 EXEC failed_deadline cancellation_completed failed_deadline none
 EXEC failed_deadline client_cancelled failed_deadline none
 EXEC failed_deadline helper_failed failed_deadline none
+EXEC failed_deadline never_started failed_deadline none
 EXEC failed_deadline hard_deadline failed_deadline none
 RECONCILE creating false false mark_lost
 RECONCILE creating false true mark_lost
@@ -212,3 +225,87 @@ EVENT false 1 false 2 false
 EVENT false 1 true 0 false
 EVENT true 1 false 2 true
 EVENT true 1 true 0 true
+CHECK 0 10 under 0 10 none
+CHECK 0 10 over 0 10 quota
+CHECK 0 10 failed 1 10 none
+CHECK 0 10 timed_out 1 30 none
+CHECK 0 10 no_answer 0 10 none
+CHECK 0 10 gone 0 10 gone
+CHECK 0 10 skipped 0 10 none
+CHECK 0 30 under 0 30 none
+CHECK 0 30 over 0 30 quota
+CHECK 0 30 failed 1 30 none
+CHECK 0 30 timed_out 1 60 none
+CHECK 0 30 no_answer 0 30 none
+CHECK 0 30 gone 0 30 gone
+CHECK 0 30 skipped 0 30 none
+CHECK 0 60 under 0 60 none
+CHECK 0 60 over 0 60 quota
+CHECK 0 60 failed 1 60 none
+CHECK 0 60 timed_out 1 60 failed
+CHECK 0 60 no_answer 0 60 none
+CHECK 0 60 gone 0 60 gone
+CHECK 0 60 skipped 0 60 none
+CHECK 1 10 under 0 10 none
+CHECK 1 10 over 1 10 quota
+CHECK 1 10 failed 2 10 none
+CHECK 1 10 timed_out 2 30 none
+CHECK 1 10 no_answer 1 10 none
+CHECK 1 10 gone 1 10 gone
+CHECK 1 10 skipped 1 10 none
+CHECK 1 30 under 0 30 none
+CHECK 1 30 over 1 30 quota
+CHECK 1 30 failed 2 30 none
+CHECK 1 30 timed_out 2 60 none
+CHECK 1 30 no_answer 1 30 none
+CHECK 1 30 gone 1 30 gone
+CHECK 1 30 skipped 1 30 none
+CHECK 1 60 under 0 60 none
+CHECK 1 60 over 1 60 quota
+CHECK 1 60 failed 2 60 none
+CHECK 1 60 timed_out 2 60 failed
+CHECK 1 60 no_answer 1 60 none
+CHECK 1 60 gone 1 60 gone
+CHECK 1 60 skipped 1 60 none
+CHECK 2 10 under 0 10 none
+CHECK 2 10 over 2 10 quota
+CHECK 2 10 failed 3 10 failed
+CHECK 2 10 timed_out 3 30 none
+CHECK 2 10 no_answer 2 10 none
+CHECK 2 10 gone 2 10 gone
+CHECK 2 10 skipped 2 10 none
+CHECK 2 30 under 0 30 none
+CHECK 2 30 over 2 30 quota
+CHECK 2 30 failed 3 30 failed
+CHECK 2 30 timed_out 3 60 none
+CHECK 2 30 no_answer 2 30 none
+CHECK 2 30 gone 2 30 gone
+CHECK 2 30 skipped 2 30 none
+CHECK 2 60 under 0 60 none
+CHECK 2 60 over 2 60 quota
+CHECK 2 60 failed 3 60 failed
+CHECK 2 60 timed_out 3 60 failed
+CHECK 2 60 no_answer 2 60 none
+CHECK 2 60 gone 2 60 gone
+CHECK 2 60 skipped 2 60 none
+CHECK 3 10 under 0 10 none
+CHECK 3 10 over 3 10 quota
+CHECK 3 10 failed 3 10 failed
+CHECK 3 10 timed_out 3 30 none
+CHECK 3 10 no_answer 3 10 none
+CHECK 3 10 gone 3 10 gone
+CHECK 3 10 skipped 3 10 none
+CHECK 3 30 under 0 30 none
+CHECK 3 30 over 3 30 quota
+CHECK 3 30 failed 3 30 failed
+CHECK 3 30 timed_out 3 60 none
+CHECK 3 30 no_answer 3 30 none
+CHECK 3 30 gone 3 30 gone
+CHECK 3 30 skipped 3 30 none
+CHECK 3 60 under 0 60 none
+CHECK 3 60 over 3 60 quota
+CHECK 3 60 failed 3 60 failed
+CHECK 3 60 timed_out 3 60 failed
+CHECK 3 60 no_answer 3 60 none
+CHECK 3 60 gone 3 60 gone
+CHECK 3 60 skipped 3 60 none

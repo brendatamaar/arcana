@@ -424,8 +424,17 @@ func TestReap_RestoreBeforeItsTransferIsNotIdle(t *testing.T) {
 func TestReconcile_RemovesInterruptedRestore(t *testing.T) {
 	for name, tc := range map[string]struct {
 		recorded execKind
+		result   sql.NullInt64
 		want     Phase
-	}{"not started": {"", Failed}, "only a scan": {watchdogExec, Failed}, "finished": {fileTransfer, Running}, "finished before 00006": {userExec, Running}} {
+	}{
+		"not started":           {"", sql.NullInt64{}, Failed},
+		"only a scan":           {watchdogExec, sql.NullInt64{Valid: true}, Failed},
+		"finished":              {fileTransfer, sql.NullInt64{Valid: true}, Running},
+		"finished before 00006": {userExec, sql.NullInt64{Valid: true}, Running},
+		// The server was killed before it could destroy the sandbox of a restore that had failed.
+		"failed":           {fileTransfer, sql.NullInt64{Int64: 1, Valid: true}, Failed},
+		"without a result": {fileTransfer, sql.NullInt64{}, Failed},
+	} {
 		t.Run(name, func(t *testing.T) {
 			s, driver, owner, _, clock := auditFixture(t)
 			ctx := context.Background()
@@ -435,7 +444,7 @@ func TestReconcile_RemovesInterruptedRestore(t *testing.T) {
 			}
 			if tc.recorded != "" {
 				unfinishedExec(t, s, row.ID, tc.recorded)
-				if err = s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: clock.Now(), Valid: true}, SandboxID: row.ID}); err != nil {
+				if _, err = s.store.Queries.FinishExec(ctx, db.FinishExecParams{ID: "exe_" + string(tc.recorded), EndedAt: sql.NullTime{Time: clock.Now(), Valid: true}, ExitCode: tc.result}); err != nil {
 					t.Fatal(err)
 				}
 			}

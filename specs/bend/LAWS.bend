@@ -49,6 +49,13 @@ law exec_hard_deadline_destroys:
   for h: {M.exec_is_terminal(s) == False{} : Bool}
   {M.exec_step_cmd(M.exec_step(s, M.InHardDeadline{})) == M.CmdDestroy{M.FailDeadline{}} : M.ExecCmd}
 
+# A command that provably never started closes its record. With exec_persist_iff_completed, it is never
+# a completion.
+law exec_never_started_closes:
+  for +s: M.ExecState
+  for h: {M.exec_is_terminal(s) == False{} : Bool}
+  {M.exec_step(s, M.InNeverStarted{}) == M.ExecStepResult{M.ExecNotStarted{}, M.CmdClose{}} : M.ExecStepResult}
+
 # CmdPersist is emitted if and only if a non-terminal state transitions to ExecCompleted.
 law exec_persist_iff_completed:
   for +s: M.ExecState
@@ -372,3 +379,76 @@ law event_non_admin_other_denied:
   for is_pool: Bool
   for h: {U32.is_eq(pid, oid) == False{} : Bool}
   {M.can_see_event(False{}, pid, is_pool, oid) == False{} : Bool}
+
+# ==============================================================================
+# INV-5 exception: disk checks without a result (checkStep)
+# ==============================================================================
+
+# A successful check over the limit ends the sandbox at once, whatever came before.
+law check_over_limit_ends:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  {M.check_end(M.check_step(f, l, M.ChkOver{})) == M.EndQuota{} : M.CheckEnd}
+
+# A stopped or missing instance ends the sandbox at once, with the reason of its check.
+law check_gone_ends:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  {M.check_end(M.check_step(f, l, M.ChkGone{})) == M.EndGone{} : M.CheckEnd}
+
+# While the runtime does not answer, nothing changes: no end, the same count and the same limit.
+law check_no_answer_changes_nothing:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  {M.check_step(f, l, M.ChkNoAnswer{}) == M.CheckStepResult{f, l, M.EndNone{}} : M.CheckStepResult}
+
+# A check that did not run changes nothing either.
+law check_skipped_changes_nothing:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  {M.check_step(f, l, M.ChkSkipped{}) == M.CheckStepResult{f, l, M.EndNone{}} : M.CheckStepResult}
+
+# Three failures in a row that are not timeouts end the sandbox from any state.
+law check_three_failures_end:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  {M.check_end(M.check_then(M.check_then(M.check_step(f, l, M.ChkFailed{}), M.ChkFailed{}), M.ChkFailed{})) == M.EndFailed{} : M.CheckEnd}
+
+# A timeout at the last time limit ends the sandbox.
+law check_timeout_at_last_limit_ends:
+  for +f: M.CheckFails
+  {M.check_end(M.check_step(f, M.Limit60{}, M.ChkTimedOut{})) == M.EndFailed{} : M.CheckEnd}
+
+# A timeout below the last limit never ends it: the next check gets more time.
+law check_timeout_at_first_limit_continues:
+  for +f: M.CheckFails
+  {M.check_step(f, M.Limit10{}, M.ChkTimedOut{}) == M.CheckStepResult{M.fails_up(f), M.Limit30{}, M.EndNone{}} : M.CheckStepResult}
+
+law check_timeout_at_second_limit_continues:
+  for +f: M.CheckFails
+  {M.check_step(f, M.Limit30{}, M.ChkTimedOut{}) == M.CheckStepResult{M.fails_up(f), M.Limit60{}, M.EndNone{}} : M.CheckStepResult}
+
+# Only a successful check under the limit lowers the count.
+law check_only_success_resets:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  for +r: M.CheckResult
+  {(M.fewer_fails(M.check_fails(M.check_step(f, l, r)), f) && Bool.not(M.is_under(r))) == False{} : Bool}
+
+# The time limit never goes down.
+law check_limit_never_lowers:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  for +r: M.CheckResult
+  {M.lower_limit(M.check_limit(M.check_step(f, l, r)), l) == False{} : Bool}
+
+# Mixing timeouts with other failures cannot keep a sandbox alive: five in a row end it from any state.
+law check_failures_end_within_five:
+  for +f: M.CheckFails
+  for +l: M.CheckLimit
+  for +a: M.FailKind
+  for +b: M.FailKind
+  for +c: M.FailKind
+  for +d: M.FailKind
+  for +e: M.FailKind
+  {M.ends_within_five(f, l, a, b, c, d, e) == True{} : Bool}

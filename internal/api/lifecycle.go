@@ -40,6 +40,8 @@ func sandboxError(err error) *apierr.Error {
 		e = apierr.NewInvalidRequest("upload ended before it was complete")
 	case errors.Is(err, orchestrator.ErrQuota):
 		e = apierr.NewQuotaExceeded("sandbox quota exceeded")
+	case errors.Is(err, orchestrator.ErrNotStarted):
+		e = apierr.NewRuntimeUnavailable("the runtime does not answer, so the command did not start")
 	case errors.Is(err, orchestrator.ErrRuntime):
 		e = apierr.NewRuntimeUnavailable("runtime operation failed")
 	case errors.Is(err, orchestrator.ErrExecLimit):

@@ -197,6 +197,10 @@ func (s *Service) recordPlan(ctx context.Context, plan reconcilePlan, instances 
 	for _, decision := range plan.end {
 		row := decision.row
 		if decision.action == keepInstance {
+			// Only a disk check can still be open, because other open work ends the sandbox.
+			if err := s.closeExecs(ctx, row.ID); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		if instance, present := instances[row.ID]; present && !row.ContainerID.Valid {
@@ -210,7 +214,7 @@ func (s *Service) recordPlan(ctx context.Context, plan reconcilePlan, instances 
 				return nil, err
 			}
 		}
-		if err = s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: s.clock.Now(), Valid: true}, SandboxID: row.ID}); err != nil {
+		if err = s.closeExecs(ctx, row.ID); err != nil {
 			return nil, err
 		}
 		if row.State == string(Destroying) && row.ContainerID.Valid {
@@ -228,6 +232,11 @@ func (s *Service) recordPlan(ctx context.Context, plan reconcilePlan, instances 
 		}
 	}
 	return destroying, nil
+}
+
+// closeExecs records that the open execs of a sandbox ended without a result.
+func (s *Service) closeExecs(ctx context.Context, sandboxID string) error {
+	return s.store.Queries.FailUnfinishedExecs(ctx, db.FailUnfinishedExecsParams{EndedAt: sql.NullTime{Time: s.clock.Now(), Valid: true}, SandboxID: sandboxID})
 }
 
 // finishDestroys runs all destroys within one limit and returns the sandboxes whose destroy has not

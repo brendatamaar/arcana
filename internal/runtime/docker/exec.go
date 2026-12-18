@@ -86,16 +86,19 @@ func (d *Driver) Exec(ctx context.Context, id string, request runtime.ExecReques
 			release()
 		}
 	}()
-	if _, err = d.inspect(owned, id); err != nil {
-		return nil, err
+	requests, guard, done := guardStart(owned, d.limits.start)
+	defer done()
+	if _, err = d.inspect(requests, id); err != nil {
+		return nil, guard.failure(err)
 	}
-	created, err := d.client.ExecCreate(owned, id, client.ExecCreateOptions{Cmd: request.Cmd, Env: env, WorkingDir: request.Cwd, User: "1000:1000", TTY: request.TTY, ConsoleSize: client.ConsoleSize{Height: uint(request.Rows), Width: uint(request.Cols)}, AttachStdin: true, AttachStdout: true, AttachStderr: !request.TTY})
+	created, err := d.client.ExecCreate(requests, id, client.ExecCreateOptions{Cmd: request.Cmd, Env: env, WorkingDir: request.Cwd, User: "1000:1000", TTY: request.TTY, ConsoleSize: client.ConsoleSize{Height: uint(request.Rows), Width: uint(request.Cols)}, AttachStdin: true, AttachStdout: true, AttachStderr: !request.TTY})
 	if err != nil {
-		return nil, fmt.Errorf("creating exec: %w", err)
+		return nil, guard.failure(fmt.Errorf("creating exec: %w", err))
 	}
-	attached, err := d.client.ExecAttach(owned, created.ID, client.ExecAttachOptions{TTY: request.TTY, ConsoleSize: client.ConsoleSize{Height: uint(request.Rows), Width: uint(request.Cols)}})
+	guard.next()
+	attached, err := d.client.ExecAttach(requests, created.ID, client.ExecAttachOptions{TTY: request.TTY, ConsoleSize: client.ConsoleSize{Height: uint(request.Rows), Width: uint(request.Cols)}})
 	if err != nil {
-		return nil, fmt.Errorf("attaching exec: %w", err)
+		return nil, guard.failure(fmt.Errorf("attaching exec: %w", err))
 	}
 	out, stdout := io.Pipe()
 	errout, stderr := io.Pipe()

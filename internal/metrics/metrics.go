@@ -111,7 +111,7 @@ func New(database *store.Store, cfg config.Config, pool func() map[string]int, s
 	for _, name := range []string{"container", "volume", "network"} {
 		m.orphans.WithLabelValues(name)
 	}
-	for _, name := range []string{"ttl", "idle", "exec_deadline", "disk_quota", "api", "shutdown", "lost", "other"} {
+	for _, name := range []string{"ttl", "idle", "exec_deadline", "disk_quota", "disk_check_failed", "api", "shutdown", "lost", "other"} {
 		m.destroys.WithLabelValues(name)
 	}
 	for _, template := range cfg.Templates {
@@ -211,7 +211,7 @@ func (m *Metrics) ObserveAudit(event audit.Event) {
 	case "sandbox.destroyed":
 		reason := details.Reason
 		switch reason {
-		case "ttl", "idle", "exec_deadline", "disk_quota", "api", "shutdown", "lost":
+		case "ttl", "idle", "exec_deadline", "disk_quota", "disk_check_failed", "api", "shutdown", "lost":
 		default:
 			reason = "other"
 		}

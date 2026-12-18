@@ -98,7 +98,7 @@ func New(config Config) (*Driver, error) {
 	if config.Clock == nil {
 		config.Clock = systemClock{}
 	}
-	engine, err := client.New(client.WithHost(config.Host))
+	engine, err := client.New(append(guardHooks(), client.WithHost(config.Host))...)
 	if err != nil {
 		return nil, fmt.Errorf("creating Docker client: %w", err)
 	}

@@ -98,6 +98,15 @@ type Invalid struct{ Field string }
 
 func (e Invalid) Error() string { return "invalid runtime field: " + e.Field }
 
+// NotStarted is returned by Exec if the runtime gave no answer before the request that starts the command
+// was sent, so the command provably never ran. If that request may have been sent, or if the runtime
+// answered with an error, Exec must not return it.
+type NotStarted struct{ Err error }
+
+func (e NotStarted) Error() string { return "command not started: " + e.Err.Error() }
+
+func (e NotStarted) Unwrap() error { return e.Err }
+
 // Unsupported means a requested runtime capability is unavailable.
 type Unsupported struct{ Feature string }
 

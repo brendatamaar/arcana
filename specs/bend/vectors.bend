@@ -50,6 +50,8 @@ def exec_state_str(s: M.ExecState) -> String:
       "await_command"
     case M.ExecCompleted{}:
       "completed"
+    case M.ExecNotStarted{}:
+      "not_started"
     case M.ExecFailed{M.FailUncertain{}}:
       "failed_uncertain"
     case M.ExecFailed{M.FailDeadline{}}:
@@ -65,6 +67,8 @@ def exec_in_str(i: M.ExecInput) -> String:
       "client_cancelled"
     case M.InHelperFailed{}:
       "helper_failed"
+    case M.InNeverStarted{}:
+      "never_started"
     case M.InHardDeadline{}:
       "hard_deadline"
 
@@ -76,6 +80,8 @@ def exec_cmd_str(c: M.ExecCmd) -> String:
       "cancel_and_schedule"
     case M.CmdPersist{}:
       "persist"
+    case M.CmdClose{}:
+      "close"
     case M.CmdDestroy{M.FailUncertain{}}:
       "destroy_uncertain"
     case M.CmdDestroy{M.FailDeadline{}}:
@@ -146,10 +152,10 @@ def emit_steps(ps: List<&1, M.Phase>) -> String:
       String.append(emit_step_for(p, all_events()), emit_steps(rest))
 
 def all_exec_states() -> List<&1, M.ExecState>:
-  [M.ExecRunning{}, M.ExecCancelling{}, M.ExecAwaitCancel{}, M.ExecAwaitCommand{}, M.ExecCompleted{}, M.ExecFailed{M.FailUncertain{}}, M.ExecFailed{M.FailDeadline{}}]
+  [M.ExecRunning{}, M.ExecCancelling{}, M.ExecAwaitCancel{}, M.ExecAwaitCommand{}, M.ExecCompleted{}, M.ExecNotStarted{}, M.ExecFailed{M.FailUncertain{}}, M.ExecFailed{M.FailDeadline{}}]
 
 def all_exec_inputs() -> List<&1, M.ExecInput>:
-  [M.InCommandCompleted{}, M.InCancellationCompleted{}, M.InClientCancelled{}, M.InHelperFailed{}, M.InHardDeadline{}]
+  [M.InCommandCompleted{}, M.InCancellationCompleted{}, M.InClientCancelled{}, M.InHelperFailed{}, M.InNeverStarted{}, M.InHardDeadline{}]
 
 def fmt_exec_res(s: M.ExecState, i: M.ExecInput, r: M.ExecStepResult) -> String:
   match r:
@@ -301,6 +307,83 @@ def emit_ownership() -> String:
     join(["EVENT true 1 true 0 ", bool_str(M.can_see_event(True{}, 1, True{}, 0)), "\n"]),
   ])
 
+def check_fails_str(f: M.CheckFails) -> String:
+  match f:
+    case M.Fails0{}:
+      "0"
+    case M.Fails1{}:
+      "1"
+    case M.Fails2{}:
+      "2"
+    case M.Fails3{}:
+      "3"
+
+def check_limit_str(l: M.CheckLimit) -> String:
+  match l:
+    case M.Limit10{}:
+      "10"
+    case M.Limit30{}:
+      "30"
+    case M.Limit60{}:
+      "60"
+
+def check_result_str(r: M.CheckResult) -> String:
+  match r:
+    case M.ChkUnder{}:
+      "under"
+    case M.ChkOver{}:
+      "over"
+    case M.ChkFailed{}:
+      "failed"
+    case M.ChkTimedOut{}:
+      "timed_out"
+    case M.ChkNoAnswer{}:
+      "no_answer"
+    case M.ChkGone{}:
+      "gone"
+    case M.ChkSkipped{}:
+      "skipped"
+
+def check_end_str(e: M.CheckEnd) -> String:
+  match e:
+    case M.EndNone{}:
+      "none"
+    case M.EndQuota{}:
+      "quota"
+    case M.EndFailed{}:
+      "failed"
+    case M.EndGone{}:
+      "gone"
+
+def fmt_check_res(f: M.CheckFails, l: M.CheckLimit, r: M.CheckResult, o: M.CheckStepResult) -> String:
+  match o:
+    case M.CheckStepResult{n, m, e}:
+      join(["CHECK ", check_fails_str(f), " ", check_limit_str(l), " ", check_result_str(r), " ", check_fails_str(n), " ", check_limit_str(m), " ", check_end_str(e), "\n"])
+
+def fmt_check_pair(+f: M.CheckFails, +l: M.CheckLimit, +r: M.CheckResult) -> String:
+  fmt_check_res(f, l, r, M.check_step(f, l, r))
+
+def emit_check_for(+f: M.CheckFails, +l: M.CheckLimit, rs: List<&1, M.CheckResult>) -> String:
+  match rs:
+    case []:
+      ""
+    case r <> rest:
+      String.append(fmt_check_pair(f, l, r), emit_check_for(f, l, rest))
+
+def emit_check_limits(+f: M.CheckFails, ls: List<&1, M.CheckLimit>) -> String:
+  match ls:
+    case []:
+      ""
+    case l <> rest:
+      String.append(emit_check_for(f, l, [M.ChkUnder{}, M.ChkOver{}, M.ChkFailed{}, M.ChkTimedOut{}, M.ChkNoAnswer{}, M.ChkGone{}, M.ChkSkipped{}]), emit_check_limits(f, rest))
+
+def emit_checks(fs: List<&1, M.CheckFails>) -> String:
+  match fs:
+    case []:
+      ""
+    case f <> rest:
+      String.append(emit_check_limits(f, [M.Limit10{}, M.Limit30{}, M.Limit60{}]), emit_checks(rest))
+
 def main() -> IO(Unit):
   out = join([
     emit_steps(all_phases()),
@@ -309,5 +392,6 @@ def main() -> IO(Unit):
     emit_expiries(all_phases()),
     emit_ips(),
     emit_ownership(),
+    emit_checks([M.Fails0{}, M.Fails1{}, M.Fails2{}, M.Fails3{}]),
   ])
   IO.write(out)

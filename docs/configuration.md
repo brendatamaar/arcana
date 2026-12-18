@@ -86,7 +86,7 @@ a configuration that makes `allowlist` the default or gives a template a `networ
 | `limits.maximums.disk_mb` | `20480` | Largest disk request. |
 | `limits.maximums.pids` | `4096` | Largest PID limit request. |
 | `limits.exec.default_timeout_seconds` | `120` | Exec timeout default; must not exceed the maximum. |
-| `limits.exec.max_timeout_seconds` | `3600` | Longest exec timeout; 3600 is the helper's hard ceiling. |
+| `limits.exec.max_timeout_seconds` | `3600` | Longest exec timeout; 3600 is the helper's hard ceiling. It does not apply to Arcana's own disk check (see `workspace.check_interval_seconds`). |
 | `limits.exec.max_output_bytes` | `10485760` | Captured output cap per exec. |
 | `limits.exec.max_concurrent_per_sandbox` | `8` | Concurrent execs in one sandbox. |
 | `limits.files.max_file_bytes` | `52428800` | Largest single file transfer; must not exceed the archive limit. |
@@ -98,7 +98,7 @@ a configuration that makes `allowlist` the default or gives a template a `networ
 | Key | Default | Meaning |
 |---|---|---|
 | `workspace.backend` | `volume` | `volume` (named volume, quota polled; bursts can exceed it) or `tmpfs` (hard size limit, uses RAM). |
-| `workspace.check_interval_seconds` | `15` | Quota polling interval for `volume`. |
+| `workspace.check_interval_seconds` | `15` | Quota polling interval for `volume`. The first check of a sandbox runs `du` for at most 10 seconds, repeated scans included; a repeated scan that runs out of the time left is an ordinary failure, not a timeout. If it runs out of time, the next check of that sandbox gets 30 seconds, then 60, and only a timeout at 60 seconds destroys the sandbox, with reason `disk_check_failed`. A check that succeeds keeps its limit, and after one that took more than 10 seconds the sandbox is checked again only after four times that long. Other failures, such as a directory that `du` cannot read, destroy it after 3 in a row while Docker answers. The limits are kept in memory and start at 10 seconds after a restart. `limits.exec.max_timeout_seconds` does not shorten them: it limits the commands callers run, and the check is Arcana's own. Here 200,000 files took 5.5 seconds, so about 2 million fit in 60 seconds. To avoid the end, keep everything in `/workspace` readable by the sandbox user (`chmod -R u+rwX /workspace`), put data that must stay unreadable outside `/workspace` (for example under `/tmp`), and keep fewer files; `workspace.backend: tmpfs` has a hard limit and needs no check. |
 
 ## Network
 

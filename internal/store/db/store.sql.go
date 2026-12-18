@@ -630,13 +630,14 @@ func (q *Queries) GetSnapshot(ctx context.Context, id string) (Snapshot, error) 
 }
 
 const hasInterruptedWork = `-- name: HasInterruptedWork :one
-SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = ?1 AND execs.ended_at IS NULL
+SELECT EXISTS(SELECT 1 FROM execs WHERE execs.sandbox_id = ?1 AND execs.ended_at IS NULL AND execs.kind <> 'watchdog'
 UNION ALL SELECT 1 FROM sandboxes WHERE sandboxes.id = ?1 AND sandboxes.source = 'snapshot'
- AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog'))
+ AND NOT EXISTS (SELECT 1 FROM execs WHERE execs.sandbox_id = sandboxes.id AND execs.kind <> 'watchdog' AND execs.exit_code = 0))
 `
 
-// For startup only. Besides an unfinished exec, a snapshot sandbox with no recorded work was cut off
-// before its restore began. Rows older than migration 00006 record that transfer as kind 'user'.
+// For startup only. An unfinished disk check is no one's work, see INV-5. Besides unfinished work, a snapshot
+// sandbox whose restore is not recorded as a success was cut off before, during or after it, so its files
+// are incomplete. Rows older than migration 00006 record that transfer as kind 'user'.
 func (q *Queries) HasInterruptedWork(ctx context.Context, id string) (bool, error) {
 	row := q.db.QueryRowContext(ctx, hasInterruptedWork, id)
 	var exists bool
