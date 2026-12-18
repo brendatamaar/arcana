@@ -695,7 +695,142 @@ def L.event_non_admin_other_denied(pid, oid, is_pool, h):
   %Equal.sym(Bool, U32.is_eq(pid, oid), False{}, h) : {(Bool.not(is_pool) && _) == False{} : Bool}
   and_false_r(Bool.not(is_pool))
 
-def L.check_over_limit_ends(f):
+def L.check_over_limit_ends(f, l):
+  match f l:
+    case M.Fails0{} M.Limit10{}:
+      {==}
+    case M.Fails0{} M.Limit30{}:
+      {==}
+    case M.Fails0{} M.Limit60{}:
+      {==}
+    case M.Fails1{} M.Limit10{}:
+      {==}
+    case M.Fails1{} M.Limit30{}:
+      {==}
+    case M.Fails1{} M.Limit60{}:
+      {==}
+    case M.Fails2{} M.Limit10{}:
+      {==}
+    case M.Fails2{} M.Limit30{}:
+      {==}
+    case M.Fails2{} M.Limit60{}:
+      {==}
+    case M.Fails3{} M.Limit10{}:
+      {==}
+    case M.Fails3{} M.Limit30{}:
+      {==}
+    case M.Fails3{} M.Limit60{}:
+      {==}
+
+def L.check_gone_ends(f, l):
+  match f l:
+    case M.Fails0{} M.Limit10{}:
+      {==}
+    case M.Fails0{} M.Limit30{}:
+      {==}
+    case M.Fails0{} M.Limit60{}:
+      {==}
+    case M.Fails1{} M.Limit10{}:
+      {==}
+    case M.Fails1{} M.Limit30{}:
+      {==}
+    case M.Fails1{} M.Limit60{}:
+      {==}
+    case M.Fails2{} M.Limit10{}:
+      {==}
+    case M.Fails2{} M.Limit30{}:
+      {==}
+    case M.Fails2{} M.Limit60{}:
+      {==}
+    case M.Fails3{} M.Limit10{}:
+      {==}
+    case M.Fails3{} M.Limit30{}:
+      {==}
+    case M.Fails3{} M.Limit60{}:
+      {==}
+
+def L.check_no_answer_changes_nothing(f, l):
+  match f l:
+    case M.Fails0{} M.Limit10{}:
+      {==}
+    case M.Fails0{} M.Limit30{}:
+      {==}
+    case M.Fails0{} M.Limit60{}:
+      {==}
+    case M.Fails1{} M.Limit10{}:
+      {==}
+    case M.Fails1{} M.Limit30{}:
+      {==}
+    case M.Fails1{} M.Limit60{}:
+      {==}
+    case M.Fails2{} M.Limit10{}:
+      {==}
+    case M.Fails2{} M.Limit30{}:
+      {==}
+    case M.Fails2{} M.Limit60{}:
+      {==}
+    case M.Fails3{} M.Limit10{}:
+      {==}
+    case M.Fails3{} M.Limit30{}:
+      {==}
+    case M.Fails3{} M.Limit60{}:
+      {==}
+
+def L.check_skipped_changes_nothing(f, l):
+  match f l:
+    case M.Fails0{} M.Limit10{}:
+      {==}
+    case M.Fails0{} M.Limit30{}:
+      {==}
+    case M.Fails0{} M.Limit60{}:
+      {==}
+    case M.Fails1{} M.Limit10{}:
+      {==}
+    case M.Fails1{} M.Limit30{}:
+      {==}
+    case M.Fails1{} M.Limit60{}:
+      {==}
+    case M.Fails2{} M.Limit10{}:
+      {==}
+    case M.Fails2{} M.Limit30{}:
+      {==}
+    case M.Fails2{} M.Limit60{}:
+      {==}
+    case M.Fails3{} M.Limit10{}:
+      {==}
+    case M.Fails3{} M.Limit30{}:
+      {==}
+    case M.Fails3{} M.Limit60{}:
+      {==}
+
+def L.check_three_failures_end(f, l):
+  match f l:
+    case M.Fails0{} M.Limit10{}:
+      {==}
+    case M.Fails0{} M.Limit30{}:
+      {==}
+    case M.Fails0{} M.Limit60{}:
+      {==}
+    case M.Fails1{} M.Limit10{}:
+      {==}
+    case M.Fails1{} M.Limit30{}:
+      {==}
+    case M.Fails1{} M.Limit60{}:
+      {==}
+    case M.Fails2{} M.Limit10{}:
+      {==}
+    case M.Fails2{} M.Limit30{}:
+      {==}
+    case M.Fails2{} M.Limit60{}:
+      {==}
+    case M.Fails3{} M.Limit10{}:
+      {==}
+    case M.Fails3{} M.Limit30{}:
+      {==}
+    case M.Fails3{} M.Limit60{}:
+      {==}
+
+def L.check_timeout_at_last_limit_ends(f):
   match f:
     case M.Fails0{}:
       {==}
@@ -706,7 +841,7 @@ def L.check_over_limit_ends(f):
     case M.Fails3{}:
       {==}
 
-def L.check_gone_ends(f):
+def L.check_timeout_at_first_limit_continues(f):
   match f:
     case M.Fails0{}:
       {==}
@@ -717,7 +852,7 @@ def L.check_gone_ends(f):
     case M.Fails3{}:
       {==}
 
-def L.check_no_answer_changes_nothing(f):
+def L.check_timeout_at_second_limit_continues(f):
   match f:
     case M.Fails0{}:
       {==}
@@ -728,64 +863,1115 @@ def L.check_no_answer_changes_nothing(f):
     case M.Fails3{}:
       {==}
 
-def L.check_three_failures_end(f):
-  match f:
-    case M.Fails0{}:
+def L.check_only_success_resets(f, l, r):
+  match f l r:
+    case M.Fails0{} M.Limit10{} M.ChkUnder{}:
       {==}
-    case M.Fails1{}:
+    case M.Fails0{} M.Limit10{} M.ChkOver{}:
       {==}
-    case M.Fails2{}:
+    case M.Fails0{} M.Limit10{} M.ChkFailed{}:
       {==}
-    case M.Fails3{}:
+    case M.Fails0{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkSkipped{}:
       {==}
 
-def L.check_only_success_resets(f, r):
-  match f r:
-    case M.Fails0{} M.ChkUnder{}:
+def L.check_limit_never_lowers(f, l, r):
+  match f l r:
+    case M.Fails0{} M.Limit10{} M.ChkUnder{}:
       {==}
-    case M.Fails0{} M.ChkOver{}:
+    case M.Fails0{} M.Limit10{} M.ChkOver{}:
       {==}
-    case M.Fails0{} M.ChkFailed{}:
+    case M.Fails0{} M.Limit10{} M.ChkFailed{}:
       {==}
-    case M.Fails0{} M.ChkNoAnswer{}:
+    case M.Fails0{} M.Limit10{} M.ChkTimedOut{}:
       {==}
-    case M.Fails0{} M.ChkGone{}:
+    case M.Fails0{} M.Limit10{} M.ChkNoAnswer{}:
       {==}
-    case M.Fails0{} M.ChkSkipped{}:
+    case M.Fails0{} M.Limit10{} M.ChkGone{}:
       {==}
-    case M.Fails1{} M.ChkUnder{}:
+    case M.Fails0{} M.Limit10{} M.ChkSkipped{}:
       {==}
-    case M.Fails1{} M.ChkOver{}:
+    case M.Fails0{} M.Limit30{} M.ChkUnder{}:
       {==}
-    case M.Fails1{} M.ChkFailed{}:
+    case M.Fails0{} M.Limit30{} M.ChkOver{}:
       {==}
-    case M.Fails1{} M.ChkNoAnswer{}:
+    case M.Fails0{} M.Limit30{} M.ChkFailed{}:
       {==}
-    case M.Fails1{} M.ChkGone{}:
+    case M.Fails0{} M.Limit30{} M.ChkTimedOut{}:
       {==}
-    case M.Fails1{} M.ChkSkipped{}:
+    case M.Fails0{} M.Limit30{} M.ChkNoAnswer{}:
       {==}
-    case M.Fails2{} M.ChkUnder{}:
+    case M.Fails0{} M.Limit30{} M.ChkGone{}:
       {==}
-    case M.Fails2{} M.ChkOver{}:
+    case M.Fails0{} M.Limit30{} M.ChkSkipped{}:
       {==}
-    case M.Fails2{} M.ChkFailed{}:
+    case M.Fails0{} M.Limit60{} M.ChkUnder{}:
       {==}
-    case M.Fails2{} M.ChkNoAnswer{}:
+    case M.Fails0{} M.Limit60{} M.ChkOver{}:
       {==}
-    case M.Fails2{} M.ChkGone{}:
+    case M.Fails0{} M.Limit60{} M.ChkFailed{}:
       {==}
-    case M.Fails2{} M.ChkSkipped{}:
+    case M.Fails0{} M.Limit60{} M.ChkTimedOut{}:
       {==}
-    case M.Fails3{} M.ChkUnder{}:
+    case M.Fails0{} M.Limit60{} M.ChkNoAnswer{}:
       {==}
-    case M.Fails3{} M.ChkOver{}:
+    case M.Fails0{} M.Limit60{} M.ChkGone{}:
       {==}
-    case M.Fails3{} M.ChkFailed{}:
+    case M.Fails0{} M.Limit60{} M.ChkSkipped{}:
       {==}
-    case M.Fails3{} M.ChkNoAnswer{}:
+    case M.Fails1{} M.Limit10{} M.ChkUnder{}:
       {==}
-    case M.Fails3{} M.ChkGone{}:
+    case M.Fails1{} M.Limit10{} M.ChkOver{}:
       {==}
-    case M.Fails3{} M.ChkSkipped{}:
+    case M.Fails1{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.ChkSkipped{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkUnder{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkOver{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkNoAnswer{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkGone{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.ChkSkipped{}:
+      {==}
+
+def L.check_failures_end_within_five(f, l, a, b, c, d, e):
+  match f l a b c d e:
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails0{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails1{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails2{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit10{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit30{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{} M.KindTimedOut{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindFailed{}:
+      {==}
+    case M.Fails3{} M.Limit60{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{} M.KindTimedOut{}:
       {==}

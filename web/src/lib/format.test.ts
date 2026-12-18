@@ -39,6 +39,7 @@ describe("describeReason / formatTime", () => {
   it("explains known reasons and shows unknown ones verbatim", () => {
     expect(describeReason("ttl")).toContain("time-to-live");
     expect(describeReason("exec_deadline")).toContain("deadline");
+    expect(describeReason("disk_check_failed")).toContain("disk use could not be measured");
     expect(describeReason("something_new")).toBe("something_new");
     expect(describeReason(null)).toBe("no reason recorded");
   });

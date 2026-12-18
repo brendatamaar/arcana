@@ -225,27 +225,87 @@ EVENT false 1 false 2 false
 EVENT false 1 true 0 false
 EVENT true 1 false 2 true
 EVENT true 1 true 0 true
-CHECK 0 under 0 none
-CHECK 0 over 0 quota
-CHECK 0 failed 1 none
-CHECK 0 no_answer 0 none
-CHECK 0 gone 0 uncertain
-CHECK 0 skipped 0 none
-CHECK 1 under 0 none
-CHECK 1 over 1 quota
-CHECK 1 failed 2 none
-CHECK 1 no_answer 1 none
-CHECK 1 gone 1 uncertain
-CHECK 1 skipped 1 none
-CHECK 2 under 0 none
-CHECK 2 over 2 quota
-CHECK 2 failed 3 uncertain
-CHECK 2 no_answer 2 none
-CHECK 2 gone 2 uncertain
-CHECK 2 skipped 2 none
-CHECK 3 under 0 none
-CHECK 3 over 3 quota
-CHECK 3 failed 3 uncertain
-CHECK 3 no_answer 3 none
-CHECK 3 gone 3 uncertain
-CHECK 3 skipped 3 none
+CHECK 0 10 under 0 10 none
+CHECK 0 10 over 0 10 quota
+CHECK 0 10 failed 1 10 none
+CHECK 0 10 timed_out 1 30 none
+CHECK 0 10 no_answer 0 10 none
+CHECK 0 10 gone 0 10 gone
+CHECK 0 10 skipped 0 10 none
+CHECK 0 30 under 0 30 none
+CHECK 0 30 over 0 30 quota
+CHECK 0 30 failed 1 30 none
+CHECK 0 30 timed_out 1 60 none
+CHECK 0 30 no_answer 0 30 none
+CHECK 0 30 gone 0 30 gone
+CHECK 0 30 skipped 0 30 none
+CHECK 0 60 under 0 60 none
+CHECK 0 60 over 0 60 quota
+CHECK 0 60 failed 1 60 none
+CHECK 0 60 timed_out 1 60 failed
+CHECK 0 60 no_answer 0 60 none
+CHECK 0 60 gone 0 60 gone
+CHECK 0 60 skipped 0 60 none
+CHECK 1 10 under 0 10 none
+CHECK 1 10 over 1 10 quota
+CHECK 1 10 failed 2 10 none
+CHECK 1 10 timed_out 2 30 none
+CHECK 1 10 no_answer 1 10 none
+CHECK 1 10 gone 1 10 gone
+CHECK 1 10 skipped 1 10 none
+CHECK 1 30 under 0 30 none
+CHECK 1 30 over 1 30 quota
+CHECK 1 30 failed 2 30 none
+CHECK 1 30 timed_out 2 60 none
+CHECK 1 30 no_answer 1 30 none
+CHECK 1 30 gone 1 30 gone
+CHECK 1 30 skipped 1 30 none
+CHECK 1 60 under 0 60 none
+CHECK 1 60 over 1 60 quota
+CHECK 1 60 failed 2 60 none
+CHECK 1 60 timed_out 2 60 failed
+CHECK 1 60 no_answer 1 60 none
+CHECK 1 60 gone 1 60 gone
+CHECK 1 60 skipped 1 60 none
+CHECK 2 10 under 0 10 none
+CHECK 2 10 over 2 10 quota
+CHECK 2 10 failed 3 10 failed
+CHECK 2 10 timed_out 3 30 none
+CHECK 2 10 no_answer 2 10 none
+CHECK 2 10 gone 2 10 gone
+CHECK 2 10 skipped 2 10 none
+CHECK 2 30 under 0 30 none
+CHECK 2 30 over 2 30 quota
+CHECK 2 30 failed 3 30 failed
+CHECK 2 30 timed_out 3 60 none
+CHECK 2 30 no_answer 2 30 none
+CHECK 2 30 gone 2 30 gone
+CHECK 2 30 skipped 2 30 none
+CHECK 2 60 under 0 60 none
+CHECK 2 60 over 2 60 quota
+CHECK 2 60 failed 3 60 failed
+CHECK 2 60 timed_out 3 60 failed
+CHECK 2 60 no_answer 2 60 none
+CHECK 2 60 gone 2 60 gone
+CHECK 2 60 skipped 2 60 none
+CHECK 3 10 under 0 10 none
+CHECK 3 10 over 3 10 quota
+CHECK 3 10 failed 3 10 failed
+CHECK 3 10 timed_out 3 30 none
+CHECK 3 10 no_answer 3 10 none
+CHECK 3 10 gone 3 10 gone
+CHECK 3 10 skipped 3 10 none
+CHECK 3 30 under 0 30 none
+CHECK 3 30 over 3 30 quota
+CHECK 3 30 failed 3 30 failed
+CHECK 3 30 timed_out 3 60 none
+CHECK 3 30 no_answer 3 30 none
+CHECK 3 30 gone 3 30 gone
+CHECK 3 30 skipped 3 30 none
+CHECK 3 60 under 0 60 none
+CHECK 3 60 over 3 60 quota
+CHECK 3 60 failed 3 60 failed
+CHECK 3 60 timed_out 3 60 failed
+CHECK 3 60 no_answer 3 60 none
+CHECK 3 60 gone 3 60 gone
+CHECK 3 60 skipped 3 60 none

@@ -78,15 +78,16 @@ type Service struct {
 	createGate  chan struct{}
 	execMu      sync.Mutex
 	activeExecs map[string]int
-	// checkFailures counts failed disk checks in a row. Only Watch uses it.
-	checkFailures map[string]int
-	snaps         snapshotState
-	destroys      destroyRegistry
-	sweep         sweepState
-	events        *events.Bus
-	tails         *events.Tails
-	startup       startupLimits
-	logger        *slog.Logger
+	// diskChecks holds the failures, time limit and next time of the disk checks of each sandbox that
+	// has any. Only Watch uses it.
+	diskChecks map[string]watchState
+	snaps      snapshotState
+	destroys   destroyRegistry
+	sweep      sweepState
+	events     *events.Bus
+	tails      *events.Tails
+	startup    startupLimits
+	logger     *slog.Logger
 }
 
 // New constructs an orchestrator with independent operator configuration.
@@ -105,7 +106,7 @@ func New(database *store.Store, driver runtime.Driver, cfg config.Config, clock 
 	if len(writers) > 0 {
 		recorder = writers[0]
 	}
-	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), checkFailures: make(map[string]int), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), sweep: newSweepState(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
+	return &Service{audit: recorder, store: database, driver: driver, cfg: cfg, clock: clock, createGate: make(chan struct{}, 1), fillGate: make(chan struct{}, 1), activeExecs: make(map[string]int), diskChecks: make(map[string]watchState), pool: make(map[string][]runtime.Instance), claims: make(map[string]*claim), snaps: snapshotState{pendingOwner: make(map[string]int)}, destroys: newDestroyRegistry(), sweep: newSweepState(), startup: defaultStartupLimits, logger: slog.New(slog.DiscardHandler)}
 }
 
 // WithLogger sets where startup reports what it could not finish. Call it before Reconcile.

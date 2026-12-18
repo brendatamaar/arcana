@@ -498,33 +498,36 @@ func TestOutage_Random(t *testing.T) {
 	}
 }
 
-// Code in a sandbox that breaks every disk check does not escape the limit: the sandbox ends after three.
+// Code in a sandbox that breaks every disk check does not escape the limit: the sandbox ends after three
+// failures, or after its check at the last time limit timed out.
 func TestDiskCheck_BrokenByUserCode(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	p, _ := outageServer(t, ctx, 2)
 	// The files make du slow enough to be caught. read drops the zero bytes between the arguments. The
 	// pattern does not match itself, so the hunter and its own helper live on.
-	hunt := func(pattern string) string {
+	hunt := func(pattern, signal string) string {
 		return `cd /workspace; i=0; while [ $i -lt 3000 ]; do : >f$i; i=$((i+1)); done
-while :; do for p in /proc/[0-9]*; do c=; read -r c <$p/cmdline; case "$c" in ` + pattern + `) kill -9 ${p#/proc/};; esac; done; done 2>/dev/null`
+while :; do for p in /proc/[0-9]*; do c=; read -r c <$p/cmdline; case "$c" in ` + pattern + `) kill -` + signal + ` ${p#/proc/};; esac; done; done 2>/dev/null`
 	}
 	for _, test := range []struct {
 		name, shell string
 		records     int
+		least       time.Duration
 	}{
-		{"a directory that du cannot read", "mkdir /workspace/hidden && chmod 000 /workspace/hidden", 15}, // 5 scans per check
-		{"du is killed", hunt(`d[u]-sb/workspace*`), 3},
-		{"the helper is killed", hunt(`/opt/arcana/sbx-exec*d[u]-sb/workspace*`), 3},
+		{"a directory that du cannot read", "mkdir /workspace/hidden && chmod 000 /workspace/hidden", 15, 0}, // 5 scans per check
+		{"du is killed", hunt(`d[u]-sb/workspace*`, "9"), 3, 0},
+		{"the helper is killed", hunt(`/opt/arcana/sbx-exec*d[u]-sb/workspace*`, "9"), 3, 0},
+		{"du is stopped", hunt(`d[u]-sb/workspace*`, "STOP"), 3, 100 * time.Second}, // checks of 10, 30 and 60 seconds time out
 	} {
 		id := p.marked(1)[0]
 		p.checked([]string{id})
-		body, err := json.Marshal(map[string]any{"shell": test.shell, "timeout_seconds": 120})
+		body, err := json.Marshal(map[string]any{"shell": test.shell, "timeout_seconds": 300})
 		if err != nil {
 			t.Fatal(err)
 		}
 		go func() { _, _, _ = p.request("POST", "/sandboxes/"+id+"/exec", bytes.NewReader(body)) }()
-		took := p.within(100*time.Second, "the end: "+test.name, func() bool { return p.row(id).State == "destroyed" })
+		took := p.within(200*time.Second, "the end: "+test.name, func() bool { return p.row(id).State == "destroyed" })
 		failed := 0
 		for _, row := range p.execs(id) {
 			if row.Kind == "watchdog" && (!row.ExitCode.Valid || row.ExitCode.Int64 != 0) {
@@ -532,7 +535,7 @@ while :; do for p in /proc/[0-9]*; do c=; read -r c <$p/cmdline; case "$c" in ` 
 			}
 		}
 		t.Logf("%s: %s after %s, %d failed records", test.name, p.row(id).EndReason.String, took, failed)
-		if reason := p.row(id).EndReason.String; reason != "exec_uncertain" || failed != test.records {
+		if reason := p.row(id).EndReason.String; reason != "disk_check_failed" || failed != test.records || took < test.least {
 			t.Errorf("%s: %s after %d failed checks", test.name, reason, failed)
 		}
 	}

@@ -177,22 +177,37 @@ func TestAudit_BendConformance_ExecStep(t *testing.T) {
 }
 
 func TestAudit_BendConformance_CheckStep(t *testing.T) {
-	results := map[string]checkResult{"under": checkUnder, "over": checkOver, "failed": checkFailed, "no_answer": checkNoAnswer, "gone": checkGone, "skipped": checkSkipped}
-	ends := map[string]string{"none": "", "quota": "disk_quota", "uncertain": "exec_uncertain"}
-	for _, r := range loadBendVectors(t, "CHECK") {
+	results := map[string]checkResult{"under": checkUnder, "over": checkOver, "failed": checkFailed, "timed_out": checkTimedOut, "no_answer": checkNoAnswer, "gone": checkGone, "skipped": checkSkipped}
+	ends := map[string]string{"none": "", "quota": "disk_quota", "failed": "disk_check_failed", "gone": "reason of the check"}
+	limits := map[string]int{"10": 0, "30": 1, "60": 2}
+	vectors := loadBendVectors(t, "CHECK")
+	if len(vectors) != 4*len(checkLimits)*7 {
+		t.Fatalf("%d vectors", len(vectors))
+	}
+	for _, r := range vectors {
 		failures, _ := strconv.Atoi(r[0])
-		result, known := results[r[1]]
-		want, _ := strconv.Atoi(r[2])
-		end, knownEnd := ends[r[3]]
-		if !known || !knownEnd {
+		limit, knownLimit := limits[r[1]]
+		result, known := results[r[2]]
+		wantFailures, _ := strconv.Atoi(r[3])
+		wantLimit, knownNext := limits[r[4]]
+		end, knownEnd := ends[r[5]]
+		if !known || !knownEnd || !knownLimit || !knownNext || checkLimits[limit] != int64(must(strconv.Atoi(r[1]))) {
 			t.Fatalf("unknown vector %v", r)
 		}
-		got, reason := checkStep(failures, result, "exec_uncertain")
-		// The reference counts up to 3, because each failure from there ends the sandbox.
-		if min(got, 3) != want || reason != end {
-			t.Errorf("checkStep(%d, %s) = (%d, %q), Bend reference = (%d, %q)", failures, r[1], got, reason, want, end)
+		got, reason := checkStep(diskCheck{failures: failures, limit: limit}, result, "reason of the check")
+		// The reference counts up to 3, because from there each failure ends the sandbox, unless it is a
+		// timeout below the last limit, which depends on the limit only.
+		if min(got.failures, 3) != wantFailures || got.limit != wantLimit || reason != end {
+			t.Errorf("checkStep(%v, %s) = (%+v, %q), Bend reference = (%d %d, %q)", r[:2], r[2], got, reason, wantFailures, wantLimit, end)
 		}
 	}
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }
 
 func TestAudit_BendConformance_ReconcileDecision(t *testing.T) {

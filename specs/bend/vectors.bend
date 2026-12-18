@@ -318,6 +318,15 @@ def check_fails_str(f: M.CheckFails) -> String:
     case M.Fails3{}:
       "3"
 
+def check_limit_str(l: M.CheckLimit) -> String:
+  match l:
+    case M.Limit10{}:
+      "10"
+    case M.Limit30{}:
+      "30"
+    case M.Limit60{}:
+      "60"
+
 def check_result_str(r: M.CheckResult) -> String:
   match r:
     case M.ChkUnder{}:
@@ -326,6 +335,8 @@ def check_result_str(r: M.CheckResult) -> String:
       "over"
     case M.ChkFailed{}:
       "failed"
+    case M.ChkTimedOut{}:
+      "timed_out"
     case M.ChkNoAnswer{}:
       "no_answer"
     case M.ChkGone{}:
@@ -339,30 +350,39 @@ def check_end_str(e: M.CheckEnd) -> String:
       "none"
     case M.EndQuota{}:
       "quota"
-    case M.EndUncertain{}:
-      "uncertain"
+    case M.EndFailed{}:
+      "failed"
+    case M.EndGone{}:
+      "gone"
 
-def fmt_check_res(f: M.CheckFails, r: M.CheckResult, o: M.CheckStepResult) -> String:
+def fmt_check_res(f: M.CheckFails, l: M.CheckLimit, r: M.CheckResult, o: M.CheckStepResult) -> String:
   match o:
-    case M.CheckStepResult{n, e}:
-      join(["CHECK ", check_fails_str(f), " ", check_result_str(r), " ", check_fails_str(n), " ", check_end_str(e), "\n"])
+    case M.CheckStepResult{n, m, e}:
+      join(["CHECK ", check_fails_str(f), " ", check_limit_str(l), " ", check_result_str(r), " ", check_fails_str(n), " ", check_limit_str(m), " ", check_end_str(e), "\n"])
 
-def fmt_check_pair(+f: M.CheckFails, +r: M.CheckResult) -> String:
-  fmt_check_res(f, r, M.check_step(f, r))
+def fmt_check_pair(+f: M.CheckFails, +l: M.CheckLimit, +r: M.CheckResult) -> String:
+  fmt_check_res(f, l, r, M.check_step(f, l, r))
 
-def emit_check_for(+f: M.CheckFails, rs: List<&1, M.CheckResult>) -> String:
+def emit_check_for(+f: M.CheckFails, +l: M.CheckLimit, rs: List<&1, M.CheckResult>) -> String:
   match rs:
     case []:
       ""
     case r <> rest:
-      String.append(fmt_check_pair(f, r), emit_check_for(f, rest))
+      String.append(fmt_check_pair(f, l, r), emit_check_for(f, l, rest))
+
+def emit_check_limits(+f: M.CheckFails, ls: List<&1, M.CheckLimit>) -> String:
+  match ls:
+    case []:
+      ""
+    case l <> rest:
+      String.append(emit_check_for(f, l, [M.ChkUnder{}, M.ChkOver{}, M.ChkFailed{}, M.ChkTimedOut{}, M.ChkNoAnswer{}, M.ChkGone{}, M.ChkSkipped{}]), emit_check_limits(f, rest))
 
 def emit_checks(fs: List<&1, M.CheckFails>) -> String:
   match fs:
     case []:
       ""
     case f <> rest:
-      String.append(emit_check_for(f, [M.ChkUnder{}, M.ChkOver{}, M.ChkFailed{}, M.ChkNoAnswer{}, M.ChkGone{}, M.ChkSkipped{}]), emit_checks(rest))
+      String.append(emit_check_limits(f, [M.Limit10{}, M.Limit30{}, M.Limit60{}]), emit_checks(rest))
 
 def main() -> IO(Unit):
   out = join([
