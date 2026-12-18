@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -106,10 +107,13 @@ templates:
 	files[restored], _ = p.exec(restored, "sh", "-c", checksum)
 	old = append(old, restored)
 	// So many files that the first disk check of this version runs out of its 10 seconds.
-	many := p.id("/sandboxes", `{"template":"base"}`)
+	// 256 MB of memory are not enough for so many files in gVisor: the container is killed.
+	many := p.id("/sandboxes", `{"template":"base","resources":{"memory_mb":1024}}`)
 	p.call(http.StatusNoContent, "PUT", filePath(many, "/workspace/marker"), many)
-	if out, code := p.long(many, 900, "python", "-c", manyFiles); code != 0 {
-		t.Fatal(out)
+	for part := range 10 { // each request must end within the 2 minutes of the client
+		if out, code := p.long(many, 110, "python", "-c", manyFiles, strconv.Itoa(part*50)); code != 0 {
+			t.Fatal(out)
+		}
 	}
 	const listing = `cd /workspace && find . -type f | wc -l && find . -type f | sort | sha256sum`
 	manyFilesBefore, _ := p.long(many, 300, "sh", "-c", listing)
@@ -263,9 +267,10 @@ templates:
 	t.Log("all checks passed; only the new pool member is left")
 }
 
-// manyFiles writes 500,000 empty files in 500 directories.
-const manyFiles = `import os
-for d in range(500):
+// manyFiles writes 50,000 empty files in 50 directories, from the one numbered in its argument.
+const manyFiles = `import os, sys
+first = int(sys.argv[1])
+for d in range(first, first + 50):
     os.mkdir("/workspace/m%d" % d)
     for f in range(1000):
         open("/workspace/m%d/%d" % (d, f), "w").close()`
