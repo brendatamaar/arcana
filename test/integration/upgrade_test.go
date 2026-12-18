@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/brendatamaar/arcana/internal/store/db"
 )
 
 // TestUpgrade starts a released version, leaves it with sandboxes, and continues with this version on
@@ -94,6 +96,26 @@ templates:
 	}
 	allowlist("before the upgrade", connected)
 	snapshot := p.id("/sandboxes/"+plain+"/snapshots", "")
+	// Startup keeps a restored sandbox only if its restore is recorded as a success, also one restored by
+	// the old version.
+	restored := p.id("/sandboxes", `{"template":"base","from_snapshot":"`+snapshot+`"}`)
+	if now, _ := p.exec(restored, "sh", "-c", checksum); now != files[plain] {
+		t.Fatalf("the old version did not restore the snapshot: %s\n%s", files[plain], now)
+	}
+	p.call(http.StatusNoContent, "PUT", filePath(restored, "/workspace/marker"), restored)
+	files[restored], _ = p.exec(restored, "sh", "-c", checksum)
+	old = append(old, restored)
+	// So many files that the first disk check of this version runs out of its 10 seconds.
+	many := p.id("/sandboxes", `{"template":"base"}`)
+	p.call(http.StatusNoContent, "PUT", filePath(many, "/workspace/marker"), many)
+	if out, code := p.long(many, 900, "python", "-c", manyFiles); code != 0 {
+		t.Fatal(out)
+	}
+	const listing = `cd /workspace && find . -type f | wc -l && find . -type f | sort | sha256sum`
+	manyFilesBefore, _ := p.long(many, 300, "sh", "-c", listing)
+	if !strings.HasPrefix(manyFilesBefore, "500001\n") {
+		t.Fatal("fixture:", manyFilesBefore)
+	}
 	var member string
 	p.within(time.Minute, "a pool member", func() bool {
 		for _, id := range managed("ps", "-q", "--no-trunc", "--filter", "label=arcana.pool") {
@@ -102,16 +124,16 @@ templates:
 		return member != ""
 	})
 	containers := map[string]string{}
-	for _, id := range old {
+	for _, id := range append(old, many) {
 		containers[id] = p.containerID("sbx-" + id)
 	}
-	t.Logf("old version: 2 sandboxes, snapshot %s, pool member %.12s", snapshot, member)
+	t.Logf("old version: 4 sandboxes, one restored and one with 500,000 files, snapshot %s, pool member %.12s", snapshot, member)
 	p.end(exited, signal)
 	t.Log("pool member still there after the old server ended:", slices.Contains(managed("ps", "-q", "--no-trunc"), member))
 
 	same := func(when string) {
 		t.Helper()
-		for _, id := range old {
+		for _, id := range append(old, many) {
 			if state := docker(t, ctx, "inspect", "--format", "{{.Id}} {{.State.Running}}", "sbx-"+id); state != containers[id]+" true" {
 				t.Fatalf("%s: OLD SANDBOX LOST: %s is %q", when, id, state)
 			}
@@ -175,6 +197,32 @@ templates:
 	}
 	allowlist("after the upgrade", connected)
 
+	// The first check of the large workspace times out, the next one gets 30 seconds and succeeds.
+	var slow []db.Exec
+	took := p.within(4*time.Minute, "a timed-out and then a good disk check of "+many, func() bool {
+		slow = slow[:0]
+		for _, row := range p.execs(many) {
+			if row.Kind == "watchdog" && row.StartedAt.After(began) && row.EndedAt.Valid {
+				slow = append(slow, row)
+			}
+		}
+		slices.SortFunc(slow, func(a, b db.Exec) int { return a.StartedAt.Compare(b.StartedAt) })
+		return len(slow) >= 2 && slow[0].TimedOut.Int64 == 1 && slices.ContainsFunc(slow[1:], func(row db.Exec) bool { return row.ExitCode.Valid && row.ExitCode.Int64 == 0 })
+	})
+	for _, row := range slow {
+		t.Logf("disk check of the large workspace: %s, exit code %v, timed out %d", row.EndedAt.Time.Sub(row.StartedAt).Round(time.Second), row.ExitCode, row.TimedOut.Int64)
+	}
+	t.Log("the large workspace was measured after", took)
+	if state := p.sandboxState(many); state != "running" {
+		t.Fatal("OLD SANDBOX LOST:", many, state, p.row(many).EndReason.String)
+	}
+	if marker := p.call(http.StatusOK, "GET", filePath(many, "/workspace/marker"), ""); marker != many {
+		t.Fatalf("OLD FILE LOST: the marker of %s says %q", many, marker)
+	}
+	if now, _ := p.long(many, 300, "sh", "-c", listing); now != manyFilesBefore {
+		t.Fatalf("OLD FILE LOST: %s\n%s", manyFilesBefore, now)
+	}
+
 	for _, id := range old {
 		for _, path := range []string{filePath(id, "/workspace/marker"), "/sandboxes/" + id + "/files/archive?path=/workspace/new"} {
 			body := p.call(http.StatusConflict, "PUT", path, "new")
@@ -188,13 +236,13 @@ templates:
 		}
 	}
 
-	restored := p.id("/sandboxes", `{"template":"base","from_snapshot":"`+snapshot+`"}`)
-	if now, _ := p.exec(restored, "sh", "-c", checksum); now != files[plain] {
+	fresh := p.id("/sandboxes", `{"template":"base","from_snapshot":"`+snapshot+`"}`)
+	if now, _ := p.exec(fresh, "sh", "-c", checksum); now != files[plain] {
 		t.Fatalf("the snapshot was not restored completely: %s\n%s", files[plain], now)
 	}
-	p.call(http.StatusNoContent, "PUT", filePath(restored, "/workspace/marker"), "new")
+	p.call(http.StatusNoContent, "PUT", filePath(fresh, "/workspace/marker"), "new")
 
-	for _, id := range append(old, restored) {
+	for _, id := range append(old, many, fresh) {
 		p.call(http.StatusNoContent, "DELETE", "/sandboxes/"+id, "")
 		p.expect(id)
 	}
@@ -213,4 +261,28 @@ templates:
 		t.Fatalf("left in Docker at the end: %q, pool member %q", left, pool)
 	}
 	t.Log("all checks passed; only the new pool member is left")
+}
+
+// manyFiles writes 500,000 empty files in 500 directories.
+const manyFiles = `import os
+for d in range(500):
+    os.mkdir("/workspace/m%d" % d)
+    for f in range(1000):
+        open("/workspace/m%d/%d" % (d, f), "w").close()`
+
+// long runs a command in a sandbox with its own timeout and returns its output.
+func (p *serverProcess) long(id string, timeout int, cmd ...string) (output string, code int) {
+	p.t.Helper()
+	body, err := json.Marshal(map[string]any{"cmd": cmd, "timeout_seconds": timeout})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var result struct {
+		Stdout, Stderr string
+		ExitCode       int `json:"exit_code"`
+	}
+	if err = json.Unmarshal([]byte(p.call(http.StatusOK, "POST", "/sandboxes/"+id+"/exec", string(body))), &result); err != nil {
+		p.t.Fatal(err)
+	}
+	return result.Stdout + result.Stderr, result.ExitCode
 }
