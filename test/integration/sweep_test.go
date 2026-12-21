@@ -216,13 +216,14 @@ func TestSweep_ContainerThatAppearsAfterItsCreate(t *testing.T) {
 			if _, err := service.Create(ctx, s.principal, orchestrator.CreateRequest{Template: "base"}); err == nil {
 				t.Fatal("fixture: the create succeeded")
 			}
+			create := <-finish // the hook has written sandbox before it sent this
 			s.state(sandbox, "failed", end.reason)
 			for limit := time.Now().Add(45 * time.Second); len(s.resources(sandbox)) > 0; time.Sleep(200 * time.Millisecond) {
 				if time.Now().After(limit) {
 					t.Fatal("the create did not clean up")
 				}
 			}
-			if status, err := (<-finish)(); err != nil || status != http.StatusCreated {
+			if status, err := create(); err != nil || status != http.StatusCreated {
 				t.Fatal(status, err)
 			}
 			s.expect(sandbox, "", "-ws")
