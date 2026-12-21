@@ -32,6 +32,9 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # The release workflow attaches this file.
+  extra_files:
+    - glob: scripts/install.sh
 
 nfpms:
   - id: packages
