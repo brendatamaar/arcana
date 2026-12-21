@@ -6,13 +6,15 @@
 # See scripts/containerd-test.sh for why the container is built this way.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 node="${CONTAINERD_IMAGE:-kindest/node:v1.35.0}"
-name="arcana-containerd-test"
+name="arcana-containerd-test-$$" # its own name, so that two runs do not remove each other's container
 dir="$(mktemp -d /tmp/arcana-ctd-XXXXXX)"
 volume="$name-root"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
-  docker volume rm -f "$volume" >/dev/null 2>&1 || true
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    docker volume rm "$volume" >/dev/null || echo "cleanup: not removed: volume $volume" >&2
+  fi
   rm -rf "$dir"
 }
 trap cleanup EXIT

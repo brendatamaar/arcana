@@ -40,7 +40,9 @@ If these documents conflict, **stop**, note the conflict, and ask. Never resolve
 | `make lint` | `golangci-lint run` |
 | `make generate` | Run `oapi-codegen` and `sqlc` |
 | `make verify-generated` | Fail if generated code is stale |
-| `make check` | `verify-generated` + `lint` + `test` — must pass before every commit |
+| `make check` | `verify-generated` + `lint` + `cleanup-check` + `test` — must pass before every commit |
+| `make cleanup-check` | Fail if a script, workflow or test removes Docker resources with a filter wider than one installation |
+| `make helm-e2e` | The Helm chart on a throwaway kind cluster (needs docker, kind, kubectl, helm). Removes only its own resources; **never run the version of v0.4.0 or older on a host with a real Arcana**, it removes the sandboxes of every installation |
 | `make templates` | Build template images locally (from Phase 2) |
 | `make web` | Build the React dashboard into `internal/webui/dist/` (from v0.3; needs Node LTS + pnpm) |
 | `make build-all` | `web` then `build`: a binary with the dashboard embedded |
@@ -159,6 +161,8 @@ Do not create new top-level directories without recording why in the Decision lo
 
 - Unit tests next to code, table-driven, using the fake driver and an injected clock. No Docker in unit tests.
 - Integration tests use build tag `integration`, create real containers, and **always clean up** (use `t.Cleanup` with destroy). They choose runsc if available and runc otherwise, logging which.
+- **A cleanup removes only what its own run created.** Every Arcana on the host has the label `arcana.managed=true`, so remove by `arcana.instance=<installation ID>` or by a name that only this run uses. In a script, use `scripts/lib-cleanup.sh`. If the installation ID is unknown, remove nothing and print what is left. Never force a volume.
+- **Before you report a cleanup, list the resources again** (containers, networks and volumes) and report what that list shows, not what you expect.
 - Escape tests use build tag `escape` and must assert both that the attack failed and that Arcana and a second sandbox remain healthy.
 - Use `-race` for all unit tests. Avoid `time.Sleep` in tests; poll with a deadline helper when waiting on real containers.
 - Coverage target ≥ 70% for `internal/` excluding generated code.

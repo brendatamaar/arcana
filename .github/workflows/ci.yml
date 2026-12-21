@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck scripts/install.sh deploy/packaging/postinstall.sh
+      - run: shellcheck -x scripts/install.sh deploy/packaging/postinstall.sh scripts/kind-helm-e2e.sh scripts/lib-cleanup.sh
   helm:
     runs-on: ubuntu-24.04
     steps:
@@ -125,6 +125,8 @@ jobs:
         with:
           version: "~> v2"
           args: release --snapshot --clean
+      - name: checksums.txt covers install.sh
+        run: cd scripts && grep '  install.sh$' ../dist/checksums.txt | sha256sum -c -
   security:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

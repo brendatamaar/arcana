@@ -117,6 +117,16 @@ sandbox, its workspace and the admin key survive, uninstalling leaves the sandbo
 place, and a wrong socket group produces the error above. It was run from scratch on a 2 vCPU host (Kubernetes
 in a Docker container, runsc registered in the host Docker).
 
+The script removes only its own resources. On exit it deletes its own kind cluster, reads the installation ID
+from the `data_dir` of the run and removes the containers, networks and volumes with that `arcana.instance`
+label. If it cannot read the ID it removes nothing from Docker and prints what is there. It forces no volume, and
+it reports what is left. If another Arcana has resources on the host, the script names them before it starts and
+does not touch them.
+
+> **Warning:** do not run an older version of this script (v0.4.0, or a checkout without
+> `scripts/lib-cleanup.sh`) on a host with a real Arcana. On exit it force-removes **every** container, volume and
+> network labelled `arcana.managed=true`: all sandboxes of every Arcana on that host, with their files.
+
 That is a stand-in for a real node, not one: the kind node mounts the **host's** Docker socket, so the pod
 controls the host Docker Engine rather than one inside a real node, and the node is a container on the same
 host. Not tested: a multi-node cluster, other CNIs and a `NetworkPolicy`, an ingress with TLS, nodes where Docker
