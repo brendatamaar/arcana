@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+**Warning for developers:** do not run `scripts/kind-helm-e2e.sh` (`make helm-e2e`) from v0.4.0 or an older checkout on a host with a real Arcana. On exit it force-removes every container, volume and network labelled `arcana.managed=true`, which destroys the sandboxes of every Arcana on that host, with their files. The script is not in the release packages or the image.
+
+- Fix: `scripts/kind-helm-e2e.sh` removes only the resources of its own installation. If it cannot read its installation ID it removes nothing and prints what is left. It does not force volumes, it reports what it could not remove, and it warns before the start if another installation has resources on the host. Its kind cluster, and the container and volume of the containerd test scripts, now have a name of their own for each run, so two runs at the same time do not remove each other's.
+- `make check` now fails if a script, workflow or test removes Docker resources with a filter wider than one installation (`make cleanup-check`).
+- `checksums.txt` now also covers `install.sh`, and the release workflow verifies it.
+
 ## [0.4.0] - 2026-12-18
 
 One sandbox that Docker cannot remove no longer keeps the others alive, leftovers are removed while the server runs, and an interrupted upload no longer replaces a file. New: dashboard write actions, a Helm chart for one node, and experimental containerd and Firecracker drivers.

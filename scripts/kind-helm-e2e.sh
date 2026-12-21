@@ -6,30 +6,44 @@
 # Needs docker, kind, kubectl and helm on PATH, and the arcana:local and arcana-base:local images.
 # The kind node mounts the HOST's Docker socket, so the chart controls the host Docker Engine, and a
 # data directory at the same path on the host, the node and the pod (the chart's requirement).
-# Sandboxes are real containers on the host; everything is removed on exit.
+# Sandboxes are real containers on the host. On exit the script removes its own cluster and the resources of
+# its own installation, and nothing of another Arcana on this host. What it cannot remove it reports.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cluster="arcana-e2e"
+# shellcheck source=scripts/lib-cleanup.sh
+source "$root/scripts/lib-cleanup.sh"
+cluster="arcana-e2e-$$" # its own name, so that two runs do not delete each other's cluster
 namespace="arcana"
 data="$(mktemp -d /tmp/arcana-kind-XXXXXX)"
 chmod 700 "$data"
 work="$(mktemp -d)"
 forward=""
+created=""
 fail() { echo "FAIL: $*" >&2; exit 1; }
 cleanup() {
+  local status=$?
   [ -z "$forward" ] || kill "$forward" 2>/dev/null || true
-  docker ps -aq --filter label=arcana.managed=true | xargs -r docker rm -f >/dev/null 2>&1 || true
-  docker volume ls -q --filter label=arcana.managed=true | xargs -r docker volume rm -f >/dev/null 2>&1 || true
-  docker network ls -q --filter label=arcana.managed=true | xargs -r docker network rm >/dev/null 2>&1 || true
-  kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
-  rm -rf "$data" "$work"
+  # The server goes first, so that it creates nothing more.
+  if [ -n "$created" ] && ! kind delete cluster --name "$cluster" >/dev/null 2>&1; then
+    echo "cleanup: the kind cluster $cluster could not be deleted" >&2
+    status=1
+  fi
+  if cleanup_installation "$data"; then
+    rm -rf "$data"
+  else
+    echo "cleanup: kept $data" >&2
+    [ "$status" -ne 0 ] || status=1
+  fi
+  rm -rf "$work"
+  exit "$status"
 }
 trap cleanup EXIT
 
 for tool in docker kind kubectl helm; do command -v "$tool" >/dev/null || fail "$tool is not on PATH"; done
 for image in arcana:local arcana-base:local; do docker image inspect "$image" >/dev/null 2>&1 || fail "missing image $image (make proxy-image templates)"; done
 [ -x "$root/bin/arcana" ] || fail "missing bin/arcana (make build)"
+warn_other_installations || fail "listing the resources in Docker"
 
 runtime=runc
 docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' && runtime=runsc
@@ -61,6 +75,7 @@ config:
     - {name: base, image: "arcana-base:local", warm_pool: 0}
 YAML
 
+created=1
 kind create cluster --name "$cluster" --config "$work/kind.yaml" --wait 240s
 kind load docker-image arcana:local --name "$cluster"
 kubectl create namespace "$namespace"
@@ -77,7 +92,8 @@ connect() {
   fail "the API did not answer through the Service"
 }
 connect
-export ARCANA_URL="http://127.0.0.1:$forward_port" ARCANA_API_KEY="$(cat "$data/admin.key")"
+ARCANA_API_KEY="$(cat "$data/admin.key")"
+export ARCANA_URL="http://127.0.0.1:$forward_port" ARCANA_API_KEY
 arcana="$root/bin/arcana"
 
 echo "== a sandbox works through the pod"

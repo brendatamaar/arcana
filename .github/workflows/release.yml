@@ -48,7 +48,10 @@ jobs:
     steps:
       - name: Install the released version on a fresh Ubuntu VM
         run: |
-          curl -fsSLO "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/install.sh"
+          base="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
+          curl -fsSLO "$base/install.sh"
+          curl -fsSLO "$base/checksums.txt"
+          grep '  install.sh$' checksums.txt | sha256sum -c -
           sudo sh install.sh --version "$GITHUB_REF_NAME" --systemd --no-doctor
           arcana version
           systemd-analyze verify /etc/systemd/system/arcana.service

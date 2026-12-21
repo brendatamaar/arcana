@@ -30,6 +30,13 @@ sudo cat /var/lib/arcana/admin.key   # one-time bootstrap admin key
 Options: `--version vX.Y.Z` pins a release, `--no-doctor` skips the final check.
 Read the script before running it; it is short and `shellcheck`-clean.
 
+From the release after v0.4.0, `checksums.txt` also covers the script itself. To verify it before you run it:
+
+```sh
+curl -fsSLO https://github.com/brendatamaar/arcana/releases/latest/download/checksums.txt
+grep '  install.sh$' checksums.txt | sha256sum -c -
+```
+
 ## Packages
 
 Each release attaches `.deb` and `.rpm` packages for amd64 and arm64:

@@ -44,7 +44,12 @@ generate:
 verify-generated: generate
 	git diff --exit-code -- internal/api/gen internal/store/db internal/helper/assets internal/envd/envdpb
 
-check: verify-generated lint test
+check: verify-generated lint cleanup-check test
+
+# No script or workflow may remove Docker resources of another Arcana on the host.
+.PHONY: cleanup-check
+cleanup-check:
+	go run ./scripts/cleanupcheck
 
 clean:
 	go clean ./...
