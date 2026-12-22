@@ -1,6 +1,6 @@
 # Brief: bugs V3, V2 and V4
 
-Fix bugs V3, V2 and V4 from docs/audit-quint-bend.md, in that order. You are the orchestrator. Follow .agents/skills/phase-routing/SKILL.md and .agents/playbook/routing.md.
+Fix bugs V3, V2 and V4 from docs/audit-quint-bend.md, in that order. You are the orchestrator.
 
 ## Before starting
 
